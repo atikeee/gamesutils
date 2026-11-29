@@ -33,7 +33,7 @@ const resourceImagePaths = {
     'desert': '/static/images/catan/desert.webp',
 };
 
-
+/*
 const PORT_PAIRS_4P = [
     { a: 1,  b: 2,  type: 'any',   ratio: '3:1' },
     { a: 9, b: 10, type: 'hay',  ratio: '2:1' },
@@ -46,7 +46,18 @@ const PORT_PAIRS_4P = [
     { a: 17, b: 18, type: 'any',   ratio: '3:1' },
     
 ];
-
+*/
+const PORT_PAIRS_4P = [
+    { a: 1,  b: 2,  type: 'any',   ratio: '3:1' },
+    { a: 9, b: 10, type: 'hay',  ratio: '2:1' },
+    { a: 12, b: 6, type: 'brick',  ratio: '2:1' },
+    { a: 21, b: 22, type: 'wood',  ratio: '2:1' },
+    { a: 13, b: 20, type: 'rock',  ratio: '2:1' },
+    { a: 26, b: 27, type: 'sheep',  ratio: '2:1' },
+    { a: 23, b: 25, type: 'any',   ratio: '3:1' },
+    { a: 4, b: 5, type: 'any',   ratio: '3:1' },
+    { a: 17, b: 18, type: 'any',   ratio: '3:1' },
+];
 
 
 const PORT_PAIRS_6P = [
@@ -291,6 +302,43 @@ function drawNumber(ctx, x, y, number) {
     }
 }
 
+function getContrastColor(colorStr) {
+    if (!colorStr) return '#000000';
+
+    let r = 0, g = 0, b = 0;
+
+    // 1. Handle Hex strings (#fff or #ffffff)
+    if (colorStr.startsWith('#')) {
+        let hex = colorStr.slice(1);
+        if (hex.length === 3) {
+            hex = hex.split('').map(char => char + char).join('');
+        }
+        const num = parseInt(hex, 16);
+        r = (num >> 16) & 255;
+        g = (num >> 8) & 255;
+        b = num & 255;
+    }
+    // 2. Handle rgb(...) strings
+    else if (colorStr.startsWith('rgb')) {
+        const parts = colorStr.match(/\d+/g);
+        if (parts && parts.length >= 3) {
+            r = parseInt(parts[0], 10);
+            g = parseInt(parts[1], 10);
+            b = parseInt(parts[2], 10);
+        }
+    }
+
+    // 3. Compute relative luminance using sRGB gamma expansion (W3C standard)
+    const [lumR, lumG, lumB] = [r, g, b].map(val => {
+        val /= 255;
+        return val <= 0.03928 ? val / 12.92 : Math.pow((val + 0.055) / 1.055, 2.4);
+    });
+
+    const luminance = 0.2126 * lumR + 0.7152 * lumG + 0.0722 * lumB;
+
+    // 4. Return black for bright colors, white for dark colors
+    return luminance > 0.179 ? '#000000' : '#ffffff';
+}
 
 function drawCirclePort(ctx, x, y, type, ratio) {
     ctx.save();
@@ -351,13 +399,34 @@ function getBoardRoadEdge(road, edges) {
 }
 
 function drawRoad(ctx, edge, color, offsetX, offsetY) {
+    const x1 = edge.x1 + offsetX;
+    const y1 = edge.y1 + offsetY;
+    const x2 = edge.x2 + offsetX;
+    const y2 = edge.y2 + offsetY;
+
+    const contrastColor = getContrastColor(color);
+    const borderWidth = 1.5; // Thickness of the border on each side
+
+    ctx.save();
+    ctx.lineCap = 'butt';
+
+    // 1. Draw outer stroke (contrasting border)
     ctx.beginPath();
-    ctx.moveTo(edge.x1 + offsetX, edge.y1 + offsetY);
-    ctx.lineTo(edge.x2 + offsetX, edge.y2 + offsetY);
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = contrastColor;
+    ctx.lineWidth = ROAD_WIDTH + borderWidth * 2;
+    ctx.stroke();
+
+    // 2. Draw inner stroke (player color)
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
     ctx.strokeStyle = color;
     ctx.lineWidth = ROAD_WIDTH;
-    ctx.lineCap = 'butt';
     ctx.stroke();
+
+    ctx.restore();
 }
 
 function drawHouse(ctx, junction, color, offsetX, offsetY) {
@@ -366,7 +435,8 @@ function drawHouse(ctx, junction, color, offsetX, offsetY) {
     const size = HOUSE_SIZE;
 
     ctx.fillStyle = color;
-    ctx.strokeStyle = '#333';
+    //ctx.strokeStyle = '#333';
+    ctx.strokeStyle = getContrastColor(color);
     ctx.lineWidth = 2;
 
     ctx.fillRect(x - size / 2, y - size / 2, size, size);
@@ -391,7 +461,8 @@ function drawCity(ctx, junction, color, offsetX, offsetY) {
     const size = CITY_SIZE;
 
     ctx.fillStyle = color;
-    ctx.strokeStyle = '#333';
+    //ctx.strokeStyle = '#333';
+    ctx.strokeStyle = getContrastColor(color);
     ctx.lineWidth = 2;
 
     ctx.fillRect(x - size / 2, y - size / 2, size, size);

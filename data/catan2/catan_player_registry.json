@@ -1,1 +1,36 @@
-{"players": [{"seat": 1, "name": "Ila", "code": "SUNEE", "passphrase_salt": "6f2cb4d61fdd9d3903d1417203de113b", "passphrase_hash": "69fcaa0db9d421db8b277d7d17325f084d749b94c7f719d87d31d1bb696cda1d", "color": "#8B5FBF"}, {"seat": 2, "name": "Atiq", "code": "QM58P", "passphrase_salt": "7b646f480878969b59709f261fa198f7", "passphrase_hash": "aa2976a3ee7f60db05ef3c5e000810d70fd3076081f41523fc6d81da6fef4103", "color": "#F1C40F"}]}
+{
+  "players": [
+    {
+      "seat": 1,
+      "name": "Emmy",
+      "code": "JV7UX",
+      "passphrase_salt": "cd28f22a9652f15effe5f3730bc94ff2",
+      "passphrase_hash": "2e99253a85c2daa2b95babe4064c030872a3c3152f86d6199c000e855ac21a70",
+      "color": "#000000"
+    },
+    {
+      "seat": 2,
+      "name": "Sadi",
+      "code": "04QRL",
+      "passphrase_salt": "c99dc7702797fd0b942c9b1331bbcbb1",
+      "passphrase_hash": "fb4fce4f7a36ea736c1b31c1f7262a4d3fcb7db7e45e63ac93ad7dd5f5ff914a",
+      "color": "#D64545"
+    },
+    {
+      "seat": 3,
+      "name": "atiq",
+      "code": "46QB3",
+      "passphrase_salt": "57f1753b534192b51140b2f47b84256c",
+      "passphrase_hash": "c48298f095b36f760922fb9a2590f411c345bd6e54bb75a5c00795170c4fbf1e",
+      "color": "#8B5FBF"
+    },
+    {
+      "seat": 4,
+      "name": "Ila",
+      "code": "YLOBX",
+      "passphrase_salt": "b6dc7772ef97dceeb40798ed00500d12",
+      "passphrase_hash": "7a1f627a7617abfe1a612c65e26bd8104649df0327b86de341c5ac9698469ce0",
+      "color": "#168E9A"
+    }
+  ]
+}

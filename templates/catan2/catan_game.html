@@ -370,8 +370,16 @@
                 line-height: 1.15;
             }
             .catan2-game-page .c2-activity-player { font-size: 0.9rem; }
-            .catan2-game-page .c2-activity-card { flex-basis: 24px; width: 24px; height: 33px; }
-            .catan2-game-page .c2-activity-card > span { min-width: 13px; font-size: 0.58rem; }
+            .catan2-game-page .c2-activity-card {
+                flex-basis: 44px !important; /* Increased from 24px */
+                width: 44px !important;
+                height: 60px !important;     /* Increased from 33px */
+            }
+
+            .catan2-game-page .c2-activity-card > span {
+                min-width: 18px !important;  /* Count badge sizing */
+                font-size: 0.75rem !important;
+            }
             .catan2-game-page .c2-activity-named-front strong { font-size: 0.42rem; }
             .catan2-game-page .c2-activity-piece { flex-basis: 22px; width: 22px; height: 28px; font-size: 1.1rem; }
             .catan2-game-page .map-corner-bottom-left { flex-direction: row; }
@@ -391,7 +399,7 @@
             .catan2-game-page .main-container > .left-column,
             .catan2-game-page .main-container > .middle-column,
             .catan2-game-page .main-container > .right-column { display: none; width: 100%; height: 100%; }
-            .catan2-game-page[data-game-view="map"] .left-column,
+            .catan2-game-page[data-game-view="map"] .left-column { display: flex; }
             .catan2-game-page[data-game-view="score"] .middle-column,
             .catan2-game-page[data-game-view="log"] .right-column { display: flex; }
             .catan2-game-page .c2-barbarian-track { width: min(100%, 286px, 42vh, calc(90dvh - 310px)); }
@@ -443,21 +451,81 @@
                 <div class="canvas-wrapper map-zoom-viewport">
                     <canvas id="catanBoard"></canvas>
                 </div>
+
+                <!-- TOP-LEFT CORNER: Swaps between Board Tools (Setup) & Metropolis Badges (Play) -->
                 <div class="map-corner map-corner-top-left">
-                    <button type="button" class="map-tool" data-tool="shuffle-cells" title="Shuffle tiles" aria-label="Shuffle tiles" disabled><i class="fas fa-shuffle" aria-hidden="true"></i></button>
-                    <button type="button" class="map-tool" data-tool="shuffle-numbers" title="Shuffle numbers" aria-label="Shuffle numbers" disabled><i class="fas fa-dice" aria-hidden="true"></i></button>
+                    <!-- 1. Builder Buttons (Visible BEFORE game starts) -->
+                    <div id="gameBoardBuilderTools" style="display: flex; gap: 6px;">
+                        <button type="button" class="map-tool" data-tool="shuffle-cells" title="Shuffle tiles" aria-label="Shuffle tiles" disabled><i class="fas fa-shuffle" aria-hidden="true"></i></button>
+                        <button type="button" class="map-tool" data-tool="shuffle-numbers" title="Shuffle numbers" aria-label="Shuffle numbers" disabled><i class="fas fa-dice" aria-hidden="true"></i></button>
+                    </div>
+
+                    <!-- 2. Metropolis Badges (Visible AFTER game starts) -->
+                    <div class="c2-game-metropolis-markers" id="gameMetropolisMarkers" style="display: none;" aria-label="Metropolis ownership">
+                        <!-- Trade -->
+                        <div class="c2-game-metro-item" data-game-metro="trade">
+                            <span class="c2-game-metro-owner" id="metroOwnerTrade"></span>
+                            <div class="c2-game-metro-icon">
+                                <svg viewBox="0 0 210 255" aria-hidden="true">
+                                    <path fill="currentColor" d="M3 77 26 46 46 100 46 245 3 222Z M3 77 26 46 77 73 54 103Z M128 43 153 8 205 39 179 71Z M46 100 77 73 77 110 128 89 128 43 179 71 179 205 128 185 128 132 77 153 77 224 46 245Z M179 71 205 39 205 178 179 205Z M77 110 128 89 128 113 77 134Z"/>
+                                </svg>
+                            </div>
+                            <span class="c2-game-metro-track">Trade</span>
+                        </div>
+
+                        <!-- Politics -->
+                        <div class="c2-game-metro-item" data-game-metro="politics">
+                            <span class="c2-game-metro-owner" id="metroOwnerPolitics"></span>
+                            <div class="c2-game-metro-icon">
+                                <svg viewBox="0 0 210 255" aria-hidden="true">
+                                    <path fill="currentColor" d="M3 77 26 46 46 100 46 245 3 222Z M3 77 26 46 77 73 54 103Z M128 43 153 8 205 39 179 71Z M46 100 77 73 77 110 128 89 128 43 179 71 179 205 128 185 128 132 77 153 77 224 46 245Z M179 71 205 39 205 178 179 205Z M77 110 128 89 128 113 77 134Z"/>
+                                </svg>
+                            </div>
+                            <span class="c2-game-metro-track">Politics</span>
+                        </div>
+
+                        <!-- Science -->
+                        <div class="c2-game-metro-item" data-game-metro="science">
+                            <span class="c2-game-metro-owner" id="metroOwnerScience"></span>
+                            <div class="c2-game-metro-icon">
+                                <svg viewBox="0 0 210 255" aria-hidden="true">
+                                    <path fill="currentColor" d="M3 77 26 46 46 100 46 245 3 222Z M3 77 26 46 77 73 54 103Z M128 43 153 8 205 39 179 71Z M46 100 77 73 77 110 128 89 128 43 179 71 179 205 128 185 128 132 77 153 77 224 46 245Z M179 71 205 39 205 178 179 205Z M77 110 128 89 128 113 77 134Z"/>
+                                </svg>
+                            </div>
+                            <span class="c2-game-metro-track">Science</span>
+                        </div>
+                    </div>
                 </div>
+
+                <!-- TOP-RIGHT: Zoom -->
                 <div class="map-corner map-corner-top-right">
                     <button type="button" class="map-tool" id="mapZoomToggle" aria-pressed="false" title="Zoom in" aria-label="Zoom in"><i class="fas fa-magnifying-glass-plus" aria-hidden="true"></i></button>
                 </div>
+
+                <!-- 🔌 BOTTOM-LEFT: Power/Reset Button ALWAYS VISIBLE -->
                 <div class="map-corner map-corner-bottom-left">
                     <button type="button" class="map-tool map-tool-danger" data-tool="reset-game" title="Reset game" aria-label="Reset game"><i class="fas fa-power-off" aria-hidden="true"></i></button>
                     <a class="map-tool" href="/catan/1/game" tabindex="0" title="Switch to Base Catan" aria-label="Switch to Base Catan"><strong aria-hidden="true">1</strong></a>
                 </div>
+
+                <!-- BOTTOM-RIGHT: Undo + Swap -->
                 <div class="map-corner map-corner-bottom-right">
                     <button type="button" class="map-tool" data-tool="undo" title="Undo last board change" aria-label="Undo last board change" disabled><i class="fas fa-rotate-left" aria-hidden="true"></i></button>
                     <button type="button" class="map-tool" data-tool="swap" aria-pressed="false" title="Swap tiles or numbers" aria-label="Swap tiles or numbers" disabled><i class="fas fa-right-left" aria-hidden="true"></i></button>
                 </div>
+            </div>
+
+            <dialog id="resetDialog" class="game-dialog" aria-labelledby="resetDialogTitle" aria-describedby="resetDialogText">
+                <form method="dialog">
+                    <div class="game-dialog-icon"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i></div>
+                    <h2 id="resetDialogTitle">Reset game?</h2>
+                    <p id="resetDialogText">All player seats and progress will be cleared. The board layout is kept.</p>
+                    <div class="game-dialog-actions">
+                        <button type="submit" value="cancel" class="game-dialog-cancel" autofocus>Cancel</button>
+                        <button type="submit" value="confirm" class="game-dialog-confirm"><i class="fas fa-power-off" aria-hidden="true"></i> Reset game</button>
+                    </div>
+                </form>
+            </dialog>
             </div>
             <div id="messageBox" class="message-box"></div>
             <dialog id="resetDialog" class="game-dialog" aria-labelledby="resetDialogTitle" aria-describedby="resetDialogText">
@@ -471,7 +539,7 @@
                     </div>
                 </form>
             </dialog>
-        </div>
+        
         <div class="middle-column" id="gameScorePanel">
             <section class="c2-barbarian-track-section" aria-labelledby="barbarianTrackTitle">
                 <h2 id="barbarianTrackTitle">Barbarian Ship Track</h2>
@@ -622,7 +690,7 @@
         </div>
     </div>
     <script>window.CATAN_PLAYER_COLORS = {{ player_colors|tojson }};</script>
-    <script src="{{ url_for('static', filename='js/catan_drawing_utils.js', v='4') }}"></script>
-    <script src="{{ url_for('static', filename='js/catan2_game_logic.js', v='23') }}"></script>
+    <script src="{{ url_for('static', filename='js/catan_drawing_utils.js', v='5') }}"></script>
+    <script src="{{ url_for('static', filename='js/catan2_game_logic.js', v='27') }}"></script>
 </body>
 </html>

@@ -747,12 +747,12 @@
             box-sizing: border-box;
         }
         .catan2-player-page #progressCards .c2-progress-card {
-            width: 100%;
-            max-width: none;
-            height: auto;
-            min-height: 0;
-            aspect-ratio: 0.73;
             box-sizing: border-box;
+            width: 100% !important;
+            height: auto !important;
+            aspect-ratio: 0.73;
+            min-width: 0;
+            min-height: 0;
             padding: 0;
             justify-self: center;
         }
@@ -760,28 +760,43 @@
             border: 1px dashed #b8c9c3;
             background: #e8efed;
             box-shadow: none;
+            opacity: 0.35;
+            filter: grayscale(0.85);
+            display: flex !important; /* Keep placeholder visible */
         }
         .catan2-player-page #handCards {
-            width: 100%;
-            max-width: 356px;
+            border: 0;
+            display: grid !important;
+            grid-template-columns: repeat(8, minmax(0, 1fr)) !important;
+            width: 100% !important;
+            max-width: 680px !important;
+            gap: 5px !important;
+            border: 0;
+            background: transparent;
+            padding: 0;
+            order: 1; /* Sits above progress cards */
             margin-inline: auto;
             box-sizing: border-box;
-            grid-template-columns: repeat(5, minmax(0, 1fr));
         }
+        
         .catan2-player-page #progressCards {
-            display: grid;
-            width: 100%;
-            max-width: 356px;
             margin-inline: auto;
             box-sizing: border-box;
-            grid-template-columns: repeat(5, minmax(0, 1fr));
-            gap: 6px;
+            display: grid !important;
+            grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+            width: 62.5% !important;        /* 👈 5 out of 8 slots = 62.5%, matching hand card size */
+            max-width: 425px !important;    /* 👈 Closely matches the 680px  hand card row */
+            gap: 5px !important;            /* 👈 Same gap as #handCards */
+            border: 0;
+            background: transparent;
+            padding: 0;
+            order: 2; /* Sits below resource cards at the bottom */
         }
         .catan2-player-page .player-decks-section .deck-display {
             display: flex;
             flex-direction: column;
             align-items: center;
-            gap: 6px;
+            gap: 8px;
             width: 100%;
             max-width: 950px;
             margin-inline: auto;
@@ -790,14 +805,12 @@
         /* progress cards (row 1) and resource/commodity cards (rows 2-3) look like one hand:
            same 5-column grid, same card size, no separate boxes */
         .catan2-player-page #progressCards,
-        .catan2-player-page #handCards {
-            border: 0;
-            background: transparent;
-            padding: 0;
-            gap: 6px;
-        }
+        
         .catan2-player-page #handCards .card-item {
-            width: 100%;
+            width: 100% !important;
+            height: auto !important;
+            aspect-ratio: 72 / 99;
+            min-width: 0;
             justify-self: center;
         }
         .c2-progress-books-section {
@@ -869,6 +882,14 @@
             .c2-metropolis-marker svg { width: 10px; height: 12px; }
             .c2-metropolis-marker-full { display: none; }
             .c2-metropolis-marker-short { display: inline; }
+            .catan2-player-page .c2-canvas-city-knight-status {
+                top: 34px !important;
+                right: 4px !important;
+                left: auto !important;
+                transform: none !important;
+                padding: 2px 6px;
+                font-size: 0.72rem;
+            }
             /* Offset the container's 12px flex gap so the books sit right under the map. */
             .catan2-player-page .c2-progress-books-section { order: 6; width: 100%; margin: -8px auto 0; }
             .catan2-player-page #handCards,
@@ -900,6 +921,7 @@
         <button type="button" class="c2-player-start-button" id="startGameButton" title="Randomize the player order and start the game" hidden><i class="fas fa-play" aria-hidden="true"></i> Start game</button>
 
         <div class="canvas-wrapper map-zoom-viewport">
+
             <div class="c2-map-anchor-top">
                 <div class="c2-map-tools-top">
                     <div class="c2-map-tools-row">
@@ -914,16 +936,16 @@
             <canvas id="catanBoard"></canvas>
             <div class="c2-map-anchor-bottom">
                 <!-- id must stay "player-tool-select": the game JS finds the tool buttons through it -->
-                <div class="c2-build-control" id="player-tool-select" role="toolbar" aria-label="Build">
-                    <div class="c2-build-menu" id="buildMenu" hidden>
-                        <button type="button" class="btn-tool" data-tool="house" title="House / Settlement" aria-label="House / Settlement"><i class="fas fa-home" aria-hidden="true"></i></button>
-                        <button type="button" class="btn-tool" data-tool="city" title="City" aria-label="City"><i class="fas fa-city" aria-hidden="true"></i></button>
-                        <button type="button" class="btn-tool" data-tool="road" title="Road" aria-label="Road"><i class="fas fa-road" aria-hidden="true"></i></button>
-                        <button type="button" class="btn-tool" data-tool="knight" title="Knight" aria-label="Knight"><i class="fas fa-chess-knight" aria-hidden="true"></i></button>
-                        <button type="button" class="btn-tool" data-tool="wall" title="Wall" aria-label="Wall"><i class="fas fa-chess-rook" aria-hidden="true"></i></button>
-                    </div>
-                    <button type="button" class="c2-build-toggle" id="buildMenuToggle" title="Build" aria-label="Build" aria-expanded="false" aria-controls="buildMenu"><i class="fas fa-hammer" aria-hidden="true"></i></button>
+                <!-- Always-visible L-shaped build toolbar -->
+                <div class="c2-build-control c2-build-l-shape" id="player-tool-select" role="toolbar" aria-label="Build">
+                    <button type="button" class="btn-tool" data-tool="wall" title="Wall" aria-label="Wall"><i class="fas fa-chess-rook" aria-hidden="true"></i></button>
+                    <button type="button" class="btn-tool" data-tool="city" title="City" aria-label="City"><i class="fas fa-city" aria-hidden="true"></i></button>
+                    <button type="button" class="btn-tool" data-tool="road" title="Road" aria-label="Road"><i class="fas fa-road" aria-hidden="true"></i></button>
+                    <button type="button" class="btn-tool" data-tool="house" title="House / Settlement" aria-label="House / Settlement"><i class="fas fa-home" aria-hidden="true"></i></button>
+                    <button type="button" class="btn-tool" data-tool="knight" title="Knight" aria-label="Knight"><i class="fas fa-chess-knight" aria-hidden="true"></i></button>
                 </div>
+
+                <div class="c2-player-dice-corner" id="diceroll" aria-label="Last dice roll"></div>
                 <span class="turn-player-name c2-turn-player-name" id="currentTurnPlayerName" hidden></span>
                 <button type="button" class="c2-turn-button" id="turnButton" data-state="waiting" title="Not your turn" aria-label="Not your turn" aria-disabled="true"><i class="fas fa-dice" aria-hidden="true"></i></button>
             </div>
@@ -938,26 +960,28 @@
                 <span class="c2-metropolis-marker" data-metropolis-marker="politics" role="img" aria-label="Politics metropolis unowned"><svg aria-hidden="true"><use href="#c2-metropolis-shape"></use></svg><span class="c2-metropolis-marker-full">Politics</span><span class="c2-metropolis-marker-short">P</span></span>
                 <span class="c2-metropolis-marker" data-metropolis-marker="science" role="img" aria-label="Science metropolis unowned"><svg aria-hidden="true"><use href="#c2-metropolis-shape"></use></svg><span class="c2-metropolis-marker-full">Science</span><span class="c2-metropolis-marker-short">S</span></span>
             </div>
+            <div class="c2-canvas-city-knight-status" id="canvasCityKnightStatus" aria-live="polite">
+                    <span id="canvasCityKnightText">C = 0 &nbsp; K = 0(0)</span>
+            </div>
         </div>
+
 
         <section class="c2-progress-books-section" aria-label="Progress">
             <div class="c2-progress-books">
                 <button type="button" class="c2-progress-book" data-progress-book="trade">
-                    <span class="c2-progress-book-title">Trade</span>
+                    
                     <span class="c2-progress-book-image-wrap">
                         <img data-progress-book-image="trade" alt="Trade progress">
                         <i class="fas fa-book-open c2-progress-book-placeholder" data-progress-book-placeholder="trade" aria-hidden="true"></i>
                     </span>
                 </button>
                 <button type="button" class="c2-progress-book" data-progress-book="politics">
-                    <span class="c2-progress-book-title">Politics</span>
                     <span class="c2-progress-book-image-wrap">
                         <img data-progress-book-image="politics" alt="Politics progress">
                         <i class="fas fa-book-open c2-progress-book-placeholder" data-progress-book-placeholder="politics" aria-hidden="true"></i>
                     </span>
                 </button>
                 <button type="button" class="c2-progress-book" data-progress-book="science">
-                    <span class="c2-progress-book-title">Science</span>
                     <span class="c2-progress-book-image-wrap">
                         <img data-progress-book-image="science" alt="Science progress">
                         <i class="fas fa-book-open c2-progress-book-placeholder" data-progress-book-placeholder="science" aria-hidden="true"></i>
@@ -1007,10 +1031,10 @@
                     <h3 class="text-xl font-semibold text-gray-700">Your Hand (<span id="handCardCount">0</span> / <span id="progressCardCount">0</span>)</h3>
                     <button type="button" class="c2-steal-button" id="openStealPanel" aria-pressed="false" title="Steal a random card from another player" hidden>Steal</button>
                 </div>
-                <div id="progressCards" class="card-list c2-progress-card-list" aria-live="polite"></div>
                 <div id="handCards" class="card-list">
                     <!-- Resource cards will be displayed here -->
                 </div>
+                <div id="progressCards" class="card-list c2-progress-card-list" aria-live="polite"></div>
                 <!-- id/ids below are used by the game JS: transferDropButtons, selectedCardCount, data-transfer-slot, data-hand-action -->
                 <div id="transferDropButtons" class="button-group transfer-buttons c2-hand-actions" role="group" aria-label="Actions for selected cards">
                     <div class="c2-hand-actions-head">
@@ -1080,9 +1104,10 @@
             <p id="progressCardActionMessage"></p>
             <div id="progressCardActionChoices" class="c2-progress-card-choices"></div>
             <p id="progressCardActionNotes" class="c2-progress-card-note" hidden></p>
-            <div class="modal-buttons">
-                <button type="button" id="confirmProgressCardAction" class="btn btn-confirm">Confirm</button>
-                <button type="button" id="cancelProgressCardAction" class="btn btn-cancel">Cancel</button>
+            <div class="modal-buttons" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;">
+                <button type="button" id="confirmProgressCardAction" class="btn btn-confirm" style="background-color: #16a34a; color: white;">Play</button>
+                <button type="button" id="dropProgressCardAction" class="btn" style="background-color: #d97706; color: white;">Drop</button>
+                <button type="button" id="cancelProgressCardAction" class="btn btn-cancel" style="background-color: #6b7280; color: white;">Cancel</button>
             </div>
         </div>
     </div>
@@ -1091,8 +1116,7 @@
         <div class="modal-content c2-progress-modal c2-knight-action-modal">
             <h2 id="knightActionTitle">Knight</h2>
             <div class="c2-knight-action-options">
-                <button type="button" class="c2-knight-action-option" data-knight-action="free-up" title="Free level up to the next knight level" aria-label="Free level up"><i class="fas fa-arrow-up" aria-hidden="true"></i></button>
-                <button type="button" class="c2-knight-action-option" data-knight-action="pay-up" title="Pay 1 rock and 1 sheep to level up" aria-label="Pay to level up"><i class="fas fa-arrow-up" aria-hidden="true"></i></button>
+                 <button type="button" class="c2-knight-action-option" data-knight-action="pay-up" title="Pay 1 rock and 1 sheep to level up" aria-label="Pay to level up"><i class="fas fa-arrow-up" aria-hidden="true"></i></button>
                 <button type="button" class="c2-knight-action-option" data-knight-action="move" disabled title="Activate this knight before moving it" aria-label="Move knight"><i class="fas fa-arrows-alt" aria-hidden="true"></i></button>
                 <button type="button" class="c2-knight-action-option" data-knight-action="attack" disabled title="Requires an active knight next to the robber" aria-label="Attack with knight">
                     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1146,39 +1170,11 @@
 
     </script>
     <script src="https://cdn.socket.io/4.0.0/socket.io.min.js"></script>
-    <script src="{{ url_for('static', filename='js/catan_drawing_utils.js', v='4') }}"></script>
-    <script src="{{ url_for('static', filename='js/catan2_game_logic.js', v='30') }}"></script>
+    <script src="{{ url_for('static', filename='js/catan_drawing_utils.js', v='5') }}"></script>
+    <script src="{{ url_for('static', filename='js/catan2_game_logic.js', v='31') }}"></script>
     <script>
     // Build menu: open/close only. Tool selection itself is still handled by catan2_game_logic.js.
-    (function () {
-        const control = document.getElementById('player-tool-select');
-        const toggle = document.getElementById('buildMenuToggle');
-        const menu = document.getElementById('buildMenu');
-        if (!control || !toggle || !menu) return;
-        const toggleIcon = toggle.querySelector('i');
-        const defaultIconClass = toggleIcon.className;
-
-        function setOpen(open) {
-            menu.hidden = !open;
-            toggle.setAttribute('aria-expanded', String(open));
-            toggle.classList.toggle('is-open', open);
-        }
-        toggle.addEventListener('click', () => setOpen(menu.hidden));
-        menu.addEventListener('click', event => { if (event.target.closest('.btn-tool')) setOpen(false); });
-        document.addEventListener('click', event => { if (!control.contains(event.target)) setOpen(false); });
-        document.addEventListener('keydown', event => { if (event.key === 'Escape') setOpen(false); });
-
-        // Show the chosen tool on the build button (the game JS adds/removes .selected on the options).
-        function syncToggle() {
-            const selected = menu.querySelector('.btn-tool.selected');
-            toggle.classList.toggle('has-selection', Boolean(selected));
-            toggleIcon.className = selected ? selected.querySelector('i').className : defaultIconClass;
-            const label = selected ? `Building: ${selected.getAttribute('aria-label')}` : 'Build';
-            toggle.title = label;
-            toggle.setAttribute('aria-label', label);
-        }
-        new MutationObserver(syncToggle).observe(menu, { subtree: true, attributes: true, attributeFilter: ['class'] });
-    })();
+    
 
     // Player name badge: the game JS writes the full name into #playerNameDisplay; keep only 5 letters.
     (function () {

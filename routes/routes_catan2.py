@@ -65,11 +65,32 @@ def catan2_setup_action(state):
 
 
 
-
+DEFAULT_CATAN_BOARD_TILES = [
+    {'q': 0, 'r': -2, 'type': 'rock', 'number': 10},
+    {'q': 1, 'r': -2, 'type': 'sheep', 'number': 2},
+    {'q': 2, 'r': -2, 'type': 'wood', 'number': 9},
+    {'q': -1, 'r': -1, 'type': 'brick', 'number': 12},
+    {'q': 0, 'r': -1, 'type': 'hay', 'number': 6},
+    {'q': 1, 'r': -1, 'type': 'rock', 'number': 4},
+    {'q': 2, 'r': -1, 'type': 'wood', 'number': 10},
+    {'q': -2, 'r': 0, 'type': 'wood', 'number': 9},
+    {'q': -1, 'r': 0, 'type': 'sheep', 'number': 11},
+    {'q': 0, 'r': 0, 'type': 'desert', 'number': None},
+    {'q': 1, 'r': 0, 'type': 'brick', 'number': 3},
+    {'q': 2, 'r': 0, 'type': 'hay', 'number': 8},
+    {'q': -2, 'r': 1, 'type': 'rock', 'number': 8},
+    {'q': -1, 'r': 1, 'type': 'hay', 'number': 3},
+    {'q': 0, 'r': 1, 'type': 'wood', 'number': 4},
+    {'q': 1, 'r': 1, 'type': 'sheep', 'number': 5},
+    {'q': -2, 'r': 2, 'type': 'brick', 'number': 5},
+    {'q': -1, 'r': 2, 'type': 'sheep', 'number': 6},
+    {'q': 0, 'r': 2, 'type': 'hay', 'number': 11}
+]
 
 def catan2_board_geometry(board):
     junctions, edges = {}, {}
-    for tile in board.get('boardTiles', []):
+    tiles = board.get('boardTiles') if isinstance(board, dict) and board.get('boardTiles') else DEFAULT_CATAN_BOARD_TILES
+    for tile in tiles:
         center_x = 120 * tile['q']
         center_y = 80 * math.sqrt(3) * (tile['r'] + tile['q'] / 2)
         vertices = []
@@ -85,6 +106,7 @@ def catan2_board_geometry(board):
                                       'x2': second['x'], 'y2': second['y'],
                                       'junctions': [first['id'], second['id']]})
     return junctions, edges
+
 
 
 def short_player_name(name):
@@ -254,7 +276,7 @@ one = 1
 PROGRESS_CARD_DECKS = {
     "trade": {
         "merchant": {"quantity": six, "note": "Choose a hex to place the Merchant. Only one Merchant can be on the board, and its current owner gains 1 victory point."},
-        "harbor": {"quantity": two, "note": "Commercial Harbor: Up to two opponents with more victory points each exchange one resource they choose for one commodity you choose."},
+        "harbor": {"quantity": two, "note": "Commercial Harbor: Up to two opponents with more victory points each exchange one commodity they choose for one resource you choose."},
         "merchant_fleet": {"quantity": two, "note": "Choose one resource or commodity; for the rest of your turn, trade it with the bank at 2:1."},
         "master_merchant": {"quantity": two, "note": "Choose an opponent with more victory points, inspect their hand, and take two cards."},
         "trade_monopoly": {"quantity": two, "note": "Choose paper, coin, or cloth. Each opponent gives you one of that commodity if they have it."},
@@ -268,12 +290,12 @@ PROGRESS_CARD_DECKS = {
         "intrigue": {"quantity": two, "note": "Displace an opponent's knight beside one of your roads or intersections. If it has no legal destination, return it to supply."},
         "saboteur": {"quantity": two, "note": "Opponents with at least as many victory points as you discard half their resource and commodity hand, rounded down."},
         "spy": {"quantity": three, "note": "Choose an opponent and take one of their Progress Cards, but not a Victory Point card."},
-        "deserter": {"quantity": two, "note": "An opponent removes one of their knights; then place one of your available knights of the same strength for free. Take a hay if opponent has an active knight."},
+        "deserter": {"quantity": two, "note": "An opponent removes one of their knights; then place one of your available knights of the same strength for free. Take a hay if opponent has an active knight and must use the hay to activate it."},
         "constitution": {"quantity": one, "note": "Worth 1 victory point as soon as you draw it."},
     },
     "science": {
         "alchemist": {"quantity": two, "note": "Play before rolling the number dice. Choose both results, then roll the event die normally."},
-        "crane": {"quantity": two, "note": "Upgrade with 1 less commodity card. Get a free commodity and use it."},
+        "crane": {"quantity": two, "note": "Upgrade with 1 less commodity card. you may upgrade with one less commodity."},
         "mining": {"quantity": two, "note": "Gain two rock from the bank for each adjacent mountain hex that produces for one of your settlements or cities."},
         "irrigation": {"quantity": two, "note": "Gain two grain from the bank for each adjacent field hex that produces for one of your settlements or cities."},
         "printer": {"quantity": one, "note": "Worth 1 victory point as soon as you draw it."},
@@ -330,6 +352,8 @@ def progress_card_deck_name(card):
 # Decks are drawn with pop(), so index 0 is the bottom of the stack.
 def return_progress_cards_to_decks(decks, cards):
     for card in cards:
+        if card in ('constitution', 'printer', 'victory_point'):
+            continue
         category = progress_card_deck_name(card)
         if category:
             decks[category].insert(0, card)
@@ -392,15 +416,34 @@ def load_catan_player_registry():
         save_catan_player_registry(registry)
     return registry
 
-
 def save_catan_player_registry(registry):
-    for player in registry['players']:
+    for player in registry.get('players', []):
         player['name'] = short_player_name(player.get('name'))
     os.makedirs(CATAN2_DATA_DIR, exist_ok=True)
-    temporary_path = f"{PLAYER_REGISTRY_FILE}.tmp"
+    payload = json.dumps(registry, indent=2)
+    temporary_path = f"{PLAYER_REGISTRY_FILE}.{get_ident()}.tmp"
     with open(temporary_path, 'w', encoding='utf-8') as registry_file:
-        json.dump(registry, registry_file)
-    os.replace(temporary_path, PLAYER_REGISTRY_FILE)
+        registry_file.write(payload)
+
+    for attempt in range(8):
+        try:
+            os.replace(temporary_path, PLAYER_REGISTRY_FILE)
+            return True
+        except (PermissionError, OSError):
+            if attempt == 7:
+                # Direct overwrite fallback if atomic replace is locked by OneDrive/antivirus
+                try:
+                    with open(PLAYER_REGISTRY_FILE, 'w', encoding='utf-8') as direct_file:
+                        direct_file.write(payload)
+                    if os.path.exists(temporary_path):
+                        os.remove(temporary_path)
+                    return True
+                except Exception as direct_err:
+                    print(f"Fallback direct write to {PLAYER_REGISTRY_FILE} failed: {direct_err}")
+                    raise
+            time.sleep(0.04 * (attempt + 1))
+    return True
+
 
 
 def is_inactive_player_name(name):
@@ -597,7 +640,7 @@ def configure_routes_catan2(app, socketio):
             board_state_json = load_latest_catan_board_state_from_json()
             if board_state_json:
                 return jsonify({"status": "success", "board_state": json.loads(board_state_json), "editable": board_editing_allowed()}), 200
-            return jsonify({"status": "info", "message": "No saved board state found.", "editable": board_editing_allowed()}), 200
+            return jsonify({"status": "info", "board_state": None, "editable": board_editing_allowed()}), 200
         except Exception as e:
             return jsonify({"status": "error", "message": str(e)}), 500
 
@@ -817,9 +860,20 @@ def configure_routes_catan2(app, socketio):
                    for tile in board.get('boardTiles', [])):
             return jsonify(status='error', message='Choose a tile on the board.'), 400
         player_id = position.get('player_id')
+        
         if player_id:
             state, is_current_player = load_turn_state_for_request(player_id)
-            if not is_current_player or state.get('_robberMoveAvailable') is not True or state.get('_robberMovePlayerId') != player_id:
+            robber_allowed = (
+              state.get('_robberMoveAvailable') is True
+              or state.get('_robberMovePlayerId') == player_id
+              or (
+                  is_current_player
+                  and state.get('lastDiceRoll', {}).get('dice')
+                  and sum(state['lastDiceRoll']['dice']) == 7
+                )
+            )
+            if not is_current_player or not robber_allowed:
+            #if not is_current_player or state.get('_robberMoveAvailable') is not True or state.get('_robberMovePlayerId') != player_id:
                 return jsonify(status='error', message='It is not your pending robber move.'), 409
         else:
             state = json.loads(load_play_state_from_json() or '{}')
@@ -888,7 +942,178 @@ def configure_routes_catan2(app, socketio):
     #        return jsonify({"status": "error", "message": "No player state provided."}), 400
     #    except Exception as e:
     #        return jsonify({"status": "error", "message": str(e)}), 500
-    
+    @app.route('/catan2/save_play_state', methods=['POST'])
+    @catan2_state_locked
+    def catan2_save_play_state():
+      try:
+        play_state = request.json
+        if not play_state or not isinstance(play_state, dict):
+          return (
+              jsonify({"status": "error", "message": "No player state provided."}),
+              400,
+          )
+
+        try:
+          saved_state = json.loads(load_play_state_from_json() or "{}")
+        except (TypeError, ValueError):
+          saved_state = {}
+
+        if saved_state.get("_turnPhase") == "setup":
+          return (
+              jsonify(
+                  status="error",
+                  message="Complete setup using the required free placement.",
+              ),
+              409,
+          )
+
+        # 1. Identify who is sending the request
+        registry = load_catan_player_registry()
+        authorized_codes = set(session.get("catan2_player_access", []))
+        authorized_ids = {
+            f"player{p['seat']}"
+            for p in registry.get("players", [])
+            if p.get("code") in authorized_codes
+        }
+
+        # If session check is empty, fallback to the current turn player so legitimate actions never get blocked
+        if not authorized_ids and saved_state.get("_currentTurnPlayerId"):
+          authorized_ids.add(saved_state["_currentTurnPlayerId"])
+
+        # 2. Hand & Steal Guard for other players
+        for p_id in [f"player{i}" for i in range(1, 5)]:
+          if p_id not in authorized_ids and p_id in saved_state:
+            if p_id in play_state and isinstance(play_state[p_id], dict):
+              client_hand = play_state[p_id].get("hand", [])
+              server_hand = saved_state[p_id].get("hand", [])
+              # Accept deductions (stolen or given cards)
+              if len(client_hand) <= len(server_hand):
+                play_state[p_id]["hand"] = client_hand
+              else:
+                play_state[p_id]["hand"] = server_hand
+
+              # Also prevent unauthorized clients from altering other players' progress cards
+              if "citiesAndKnights" in saved_state[p_id]:
+                saved_ck = saved_state[p_id]["citiesAndKnights"]
+                client_ck = play_state[p_id].setdefault(
+                    "citiesAndKnights", default_cities_and_knights_state()
+                )
+                # If this client didn't steal/take a progress card via Spy, preserve server's progressCards
+                if len(client_ck.get("progressCards", [])) >= len(
+                    saved_ck.get("progressCards", [])
+                ):
+                  client_ck["progressCards"] = saved_ck.get(
+                      "progressCards", []
+                  )[:]
+
+        # 3. Preserve server-owned globals
+        play_state["_pendingDiscards"] = dict(
+            saved_state.get("_pendingDiscards") or {}
+        )
+        play_state["activityLog"] = load_catan2_activity_log(saved_state)
+        play_state["vpAwardLog"] = merge_catan2_award_log(
+            saved_state.get("vpAwardLog"), play_state.get("vpAwardLog")
+        )
+        # Preserve server-owned globals (robber keys removed from loop)
+        for turn_key in (
+            "_turnOrder",
+            "_currentTurnPlayerId",
+            "_turnRolled",
+            "_alchemistDice",
+            "_gameStarted",
+            "_turnPhase",
+            "_setupQueue",
+            "_setupIndex",
+            "_setupUndoOpen",
+            "_inventorSelection",
+            "_numberDicePool",
+        ):
+          if turn_key in saved_state:
+            play_state[turn_key] = saved_state[turn_key]
+          else:
+            play_state.pop(turn_key, None)
+
+        # Allow Knight attack or Bishop to arm the robber
+        if play_state.get("_robberMoveAvailable") is True and (
+            play_state.get("_robberMovePlayerId") in authorized_ids
+            or saved_state.get("_currentTurnPlayerId") in authorized_ids
+        ):
+          play_state["_robberMoveAvailable"] = True
+          play_state["_robberMovePlayerId"] = (
+              play_state.get("_robberMovePlayerId")
+              or saved_state.get("_currentTurnPlayerId")
+          )
+        else:
+          play_state["_robberMoveAvailable"] = saved_state.get(
+              "_robberMoveAvailable", False
+          )
+          play_state["_robberMovePlayerId"] = saved_state.get(
+              "_robberMovePlayerId", None
+          )
+
+        normalize_legacy_hand_resources(play_state)
+        play_state.pop("_colorsReady", None)
+
+        # 4. Clean up player citiesAndKnights and progress cards
+        for player_id, player_state in play_state.items():
+          if not player_id.startswith("player") or not isinstance(
+              player_state, dict
+          ):
+            continue
+          player_state.pop("devCards", None)
+          cities_and_knights = (
+              player_state.get("citiesAndKnights")
+              or default_cities_and_knights_state()
+          )
+          progress_cards = cities_and_knights.get("progressCards", [])
+          if isinstance(progress_cards, list):
+            cities_and_knights["progressCards"] = [
+                c
+                for c in progress_cards[:5]
+                if isinstance(c, str)
+                and (c in PROGRESS_CARD_TYPES or c == "progress")
+            ]
+          player_state["citiesAndKnights"] = cities_and_knights
+
+        # 5. Return dropped progress cards back to their decks!
+        play_state["progressCardDecks"] = normalize_progress_card_decks(
+            play_state.get(
+                "progressCardDecks", saved_state.get("progressCardDecks")
+            )
+        )
+        held_before = count_held_progress_cards(saved_state)
+        held_after = count_held_progress_cards(play_state)
+        # Any card no longer held by any player was dropped or played: return it to the deck
+        return_progress_cards_to_decks(
+            play_state["progressCardDecks"],
+            list((held_before - held_after).elements()),
+        )
+        take_progress_cards_from_decks(
+            play_state["progressCardDecks"],
+            list((held_after - held_before).elements()),
+        )
+
+        if save_play_state_to_json(json.dumps(play_state)):
+          socketio.emit("catan2_update")
+          return (
+              jsonify({
+                  "status": "success",
+                  "message": "Player state saved successfully!",
+              }),
+              200,
+          )
+        return (
+            jsonify({
+                "status": "error",
+                "message": "Failed to save player state to file.",
+            }),
+            500,
+        )
+
+      except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+    """
     @app.route('/catan2/save_play_state', methods=['POST'])
     @catan2_state_locked
     def catan2_save_play_state():
@@ -911,12 +1136,17 @@ def configure_routes_catan2(app, socketio):
                     if p.get('code') in authorized_codes
                 }
 
-                # 🛡️ DATA ACCURACY GUARD:
-                # If Player 1 is saving, NEVER allow Player 1's payload to overwrite Player 2, 3, or 4's hands!
                 for p_id in [f"player{i}" for i in range(1, 5)]:
                     if p_id not in authorized_ids and p_id in saved_state:
                         if p_id in play_state and isinstance(play_state[p_id], dict):
-                            play_state[p_id]['hand'] = saved_state[p_id].get('hand', [])
+                            client_hand = play_state[p_id].get('hand', [])
+                            server_hand = saved_state[p_id].get('hand', [])
+                            # If client hand has fewer or equal cards, accept the deduction (stolen/given):
+                            if len(client_hand) <= len(server_hand):
+                                play_state[p_id]['hand'] = client_hand
+                            else:
+                                play_state[p_id]['hand'] = server_hand
+
 
                 play_state['_pendingDiscards'] = dict(saved_state.get('_pendingDiscards') or {})
                 play_state['progressCardDecks'] = normalize_progress_card_decks(
@@ -926,7 +1156,7 @@ def configure_routes_catan2(app, socketio):
                 play_state['vpAwardLog'] = merge_catan2_award_log(saved_state.get('vpAwardLog'), play_state.get('vpAwardLog'))
 
                 # Preserve server-owned turn fields
-                for turn_key in ('_turnOrder', '_currentTurnPlayerId', '_turnRolled', '_alchemistDice', '_gameStarted', '_turnPhase', '_setupQueue', '_setupIndex', '_setupUndoOpen', '_inventorSelection', '_numberDicePool'):
+                for turn_key in ('_turnOrder', '_currentTurnPlayerId', '_turnRolled', '_alchemistDice', '_gameStarted', '_turnPhase', '_setupQueue', '_setupIndex', '_setupUndoOpen', '_inventorSelection', '_numberDicePool', '_robberMoveAvailable','_robberMovePlayerId',):
                     if turn_key in saved_state:
                         play_state[turn_key] = saved_state[turn_key]
                     else:
@@ -953,7 +1183,7 @@ def configure_routes_catan2(app, socketio):
         except Exception as e:
             return jsonify({"status": "error", "message": str(e)}), 500
 
-
+    """
 
     @app.route('/catan2/discard_cards', methods=['POST'])
     @catan2_state_locked
@@ -1011,7 +1241,7 @@ def configure_routes_catan2(app, socketio):
 
         cities_and_knights = player_state.setdefault('citiesAndKnights', default_cities_and_knights_state())
         progress_cards = cities_and_knights.setdefault('progressCards', [])
-        if len(progress_cards) >= 5:
+        if len(progress_cards) >= 4:
             return jsonify({"status": "error", "message": "Discard a progress card before drawing another."}), 409
         replaced_card = cities_and_knights.get('pendingProgressReplacement') is True
         discarded_card = cities_and_knights.get('pendingDiscardedProgressCard')
@@ -1019,27 +1249,56 @@ def configure_routes_catan2(app, socketio):
         decks = normalize_progress_card_decks(play_state.get('progressCardDecks'))
         deck = decks[deck_name]
         if not deck:
-            return jsonify({"status": "error", "message": f"The {deck_name} progress card deck is empty."}), 409
+            # Never reshuffle Victory Point progress cards (constitution / printer)
+            all_deck_cards = [
+              card
+              for card, details in PROGRESS_CARD_DECKS[deck_name].items()
+              if card not in ('constitution', 'printer', 'victory_point')
+              for _ in range(details['quantity'])
+            ]
+            held_counts = count_held_progress_cards(play_state)
 
+            available_to_reshuffle = all_deck_cards[:]
+            for card, count in held_counts.items():
+                for _ in range(count):
+                    if card in available_to_reshuffle:
+                        available_to_reshuffle.remove(card)
+
+            if available_to_reshuffle:
+                random.shuffle(available_to_reshuffle)
+                decks[deck_name] = available_to_reshuffle
+                deck = decks[deck_name]
+            else:
+                return (jsonify({'status': 'error','message': (f'All {deck_name} progress cards are currently held by players.'),}),409,)
+            
         drawn_card = deck.pop()
-        progress_cards.append(drawn_card)
+        deck_label = deck_name.capitalize()
+        message = f"dropped a progress card; took {deck_label}" if replaced_card else f"drew {deck_label}"
+        record_catan2_activity(play_state, player_id, message, 'pick',
+                      action='progress_replace' if replaced_card else 'progress_draw', deck=deck_name)
+
+        # Rule 1: If drawn card is Constitution or Printer, reveal & award +1 VP immediately (never held in hand)
+        auto_played_vp = drawn_card in ('constitution', 'printer', 'victory_point')
+        if auto_played_vp:
+            player_state['victory_point'] = (int(player_state.get('victory_point') or 0)) + 1
+            card_title = drawn_card.replace('_', ' ').title()
+            award_log = play_state.get('vpAwardLog') if isinstance(play_state.get('vpAwardLog'), list) else []
+            award_log.append({
+                'type': 'progress_vp',
+                'card': card_title,
+                'playerName': player_state.get('playerName') or player_id,
+            })
+            play_state['vpAwardLog'] = award_log
+            record_catan2_activity(play_state, player_id, f'played {drawn_card}', action='played', card=drawn_card)
+        else:
+            progress_cards.append(drawn_card)
+
         cities_and_knights['progressCards'] = progress_cards
         cities_and_knights['pendingProgressReplacement'] = False
         cities_and_knights['pendingDiscardedProgressCard'] = None
         player_state['citiesAndKnights'] = cities_and_knights
         play_state['progressCardDecks'] = decks
-        if drawn_card in ('constitution', 'printer'):
-            award_log = play_state.get('vpAwardLog') if isinstance(play_state.get('vpAwardLog'), list) else []
-            award_log.append({
-                'type': 'progress_vp',
-                'card': drawn_card,
-                'playerName': player_state.get('playerName') or player_id,
-            })
-            play_state['vpAwardLog'] = award_log
-        deck_label = deck_name.capitalize()
-        message = f"dropped a progress card; took {deck_label}" if replaced_card else f"drew {deck_label}"
-        record_catan2_activity(play_state, player_id, message, 'pick',
-                      action='progress_replace' if replaced_card else 'progress_draw', deck=deck_name)
+
         if not save_play_state_to_json(json.dumps(play_state)):
             return jsonify({"status": "error", "message": "Could not save the progress card draw."}), 500
 
@@ -1048,8 +1307,11 @@ def configure_routes_catan2(app, socketio):
             'log': 'Progress Card',
             'deck': deck_name,
         })
+        if auto_played_vp:
+            socketio.emit('catan2_progress_card_played_broadcast', {'pid': player_id, 'card': drawn_card, 'target': None})
         socketio.emit('catan2_update')
-        return jsonify({"status": "success", "card": drawn_card, "remaining": len(deck)})
+        return jsonify({"status": "success", "card": drawn_card, "auto_played_vp": auto_played_vp, "remaining": len(deck)})
+
 
     def is_authorized_seat(player_id):
         try:
@@ -1246,7 +1508,7 @@ def configure_routes_catan2(app, socketio):
         card = entry['serverUndo']
         step = entry.get('step')
         returns_card = card != 'inventor' or step in (None, 'play')
-        if progress_cards is None or (returns_card and len(progress_cards) >= 5):
+        if progress_cards is None or (returns_card and len(progress_cards) >= 4):
             return jsonify({"status": "error", "message": "Your progress card hand is full."}), 409
 
         previous_board_json = None
@@ -1322,7 +1584,7 @@ def configure_routes_catan2(app, socketio):
                         progress_cards = current.get('progressCards')
                         if isinstance(progress_cards, list):
                             defaults['progressCards'] = [
-                                card for card in progress_cards[:5]
+                                card for card in progress_cards[:4]
                                 if isinstance(card, str) and (card in PROGRESS_CARD_TYPES or card == 'progress')
                             ]
                         defaults['cityWalls'] = current.get('cityWalls', 0)
@@ -1351,7 +1613,19 @@ def configure_routes_catan2(app, socketio):
             return jsonify({"status": "error", "message": str(e)}), 500
 
     @app.route('/catan2/reset_game')
+    @catan2_state_locked
     def catan2_reset_game():
+        # 1. Clear player registry and activity log FIRST
+        try:
+            save_catan_player_registry({"players": []})
+            session.pop('catan2_player_access', None)
+        except Exception as e:
+            print(f"Could not clear player registry: {e}")
+
+        with ACTIVITY_LOG_LOCK:
+            save_catan2_activity_log([])
+
+        # 2. Build clean reset state
         reset_state = {
             f"player{player_number}": {
                 "playerName": f"Player {player_number}",
@@ -1372,6 +1646,9 @@ def configure_routes_catan2(app, socketio):
         }
         reset_state["robber"] = {"q": 100, "r": 100}
         reset_state["merchant"] = {"q": 100, "r": 100, "owner": None}
+        reset_state["barbarianShipPosition"] = 0
+        reset_state["metropolisOwners"] = {"trade": None, "politics": None, "science": None}
+        reset_state["lastDiceRoll"] = None
         reset_state["progressCardDecks"] = new_progress_card_decks()
         reset_state["activityLog"] = []
         reset_state["vpAwardLog"] = []
@@ -1383,20 +1660,14 @@ def configure_routes_catan2(app, socketio):
         reset_state["_turnPhase"] = None
         reset_state["_setupQueue"] = []
         reset_state["_setupIndex"] = 0
+        reset_state["_setupUndoOpen"] = False
         reset_state["_robberMoveAvailable"] = False
         reset_state["_robberMovePlayerId"] = None
+        reset_state["_robberMoveMode"] = None
+        reset_state["_pendingDiscards"] = {}
 
         if not save_play_state_to_json(json.dumps(reset_state)):
             return jsonify({"status": "error", "message": "Failed to reset game state."}), 500
-
-        with ACTIVITY_LOG_LOCK:
-            save_catan2_activity_log([])
-
-        try:
-            save_catan_player_registry({"players": []})
-            session.pop('catan2_player_access', None)
-        except OSError as e:
-            return jsonify({"status": "error", "message": f"Game reset, but player seats could not be cleared: {e}"}), 500
 
         socketio.emit('catan2_undo_history_reset')
         socketio.emit('catan2_board_edit_state', {'editable': True})
@@ -1405,6 +1676,7 @@ def configure_routes_catan2(app, socketio):
             "status": "success",
             "message": "Game reset. Player seats were cleared; players start with no resource cards.",
         }), 200
+
 
     @socketio.on('catan2_score_update')
     def catan2_handle_score_update():
@@ -1582,44 +1854,68 @@ def configure_routes_catan2(app, socketio):
         socketio.emit('catan2_activity_log_broadcast', {'entries': entries})
         socketio.emit('catan2_update')
         return jsonify(status='success')
-
+        
     @app.route('/catan2/setup_piece', methods=['POST'])
     @catan2_state_locked
     def catan2_setup_piece():
         payload = request.get_json(silent=True) or {}
         player_id = payload.get('player_id')
+        print(f"\n[DEBUG SETUP] Received setup_piece request from {player_id}: {payload}", flush=True)
+
         state, is_current_player = load_turn_state_for_request(player_id)
         step = catan2_setup_action(state)
+        print(f"[DEBUG SETUP] Current turn player: {state.get('_currentTurnPlayerId')} | is_current_player: {is_current_player} | Expected step: {step}", flush=True)
+
         if not is_current_player or state.get('_gameStarted') is not True:
+            print("[DEBUG SETUP] FAILED: Not current player turn or game not started", flush=True)
             return jsonify(status='error', message='It is not your setup turn.'), 403
+
         if not step or step['player'] != player_id or payload.get('piece') != step['piece']:
+            print(f"[DEBUG SETUP] FAILED: Step mismatch. Payload piece: {payload.get('piece')}, step: {step}", flush=True)
             return jsonify(status='error', message='Place the required setup piece first.'), 409
+
         try:
             board = json.loads(load_latest_catan_board_state_from_json() or '{}')
             junctions, edges = catan2_board_geometry(board)
-        except (ValueError, KeyError, TypeError):
+            print(f"[DEBUG SETUP] Board loaded with {len(board.get('boardTiles', []))} tiles, {len(junctions)} junctions, {len(edges)} edges", flush=True)
+        except (ValueError, KeyError, TypeError) as err:
+            print(f"[DEBUG SETUP] FAILED: Could not load board geometry: {err}", flush=True)
             return jsonify(status='error', message='Could not load the board.'), 500
+
         player = state[player_id]
         structures = player.setdefault('structures', [])
         roads = player.setdefault('roads', [])
         players = [value for key, value in state.items() if key.startswith('player') and isinstance(value, dict)]
         occupied = {structure.get('junction', {}).get('id') for owner in players for structure in owner.get('structures', [])}
+        print(f"[DEBUG SETUP] Occupied junctions on board: {occupied}", flush=True)
+
         if step['piece'] == 'road':
             edge = edges.get(payload.get('edge_id'))
             latest = structures[-1].get('junction', {}).get('id') if structures else None
             if not edge or latest not in edge['junctions']:
+                print(f"[DEBUG SETUP] FAILED ROAD: edge={edge}, latest_junction={latest}", flush=True)
                 return jsonify(status='error', message='Place the road beside your new house or city.'), 409
             if any(road.get('edge', {}).get('id') == edge['id'] for owner in players for road in owner.get('roads', [])):
+                print(f"[DEBUG SETUP] FAILED ROAD: Edge {edge['id']} already occupied", flush=True)
                 return jsonify(status='error', message='A road already occupies that edge.'), 409
             roads.append({'edge': {key: value for key, value in edge.items() if key != 'junctions'}, 'owner': player_id})
         else:
             junction_id = payload.get('junction_id')
             junction = junctions.get(junction_id)
+            print(f"[DEBUG SETUP] Requested junction_id: {junction_id} | Found in junctions: {junction is not None} | In occupied: {junction_id in occupied}", flush=True)
+
             if not junction or junction_id in occupied:
-                return jsonify(status='error', message='Choose an empty intersection.'), 409
+                fail_reason = "junction not found in geometry" if not junction else "junction already in occupied"
+                print(f"[DEBUG SETUP] FAILED SETTLEMENT: {fail_reason}", flush=True)
+                return jsonify(status='error', message=f'Choose an empty intersection. ({fail_reason})'), 409
+
             if any(junction_id in edge['junctions'] and any(other in occupied for other in edge['junctions'] if other != junction_id) for edge in edges.values()):
+                print(f"[DEBUG SETUP] FAILED SETTLEMENT: Distance rule violated", flush=True)
                 return jsonify(status='error', message='Keep one empty intersection between settlements.'), 409
+
             structures.append({'type': step['piece'], 'junction': junction, 'owner': player_id})
+            print(f"[DEBUG SETUP] SUCCESS: Placed {step['piece']} on junction {junction_id}", flush=True)
+
         player['score'] = sum(2 if structure['type'] == 'city' else 1 for structure in structures)
         state['_setupIndex'] = state.get('_setupIndex', 0) + 1
         state['_setupUndoOpen'] = True
@@ -1689,7 +1985,7 @@ def configure_routes_catan2(app, socketio):
         )
         dice = ([3, 4] if DEBUG_FORCE_ROLL_SEVEN
             else list(alchemist_dice) if alchemist_used
-            else roll_number_dice(state,  alg = 3 ))
+            else roll_number_dice(state ))
         alchemist_used = alchemist_used and not DEBUG_FORCE_ROLL_SEVEN
         robber_move_available = sum(dice) == 7
         state['_pendingDiscards'] = {
@@ -1757,9 +2053,33 @@ def configure_routes_catan2(app, socketio):
 
         state['_currentTurnPlayerId'] = next_player_id
 
+        state['_currentTurnPlayerId'] = next_player_id
+
         for structure in state.get(next_player_id, {}).get('structures', []):
             if structure.get('type') == 'knight':
                 structure.pop('activatedThisTurn', None)
+
+        # Auto-play any Victory Point progress cards (Constitution / Printer) at the start of the player's turn
+        next_player_state = state.get(next_player_id)
+        if isinstance(next_player_state, dict):
+            ck = next_player_state.get('citiesAndKnights') or {}
+            held_cards = ck.get('progressCards') or []
+            vp_cards = [c for c in held_cards if c in ('constitution', 'printer', 'victory_point')]
+            if vp_cards:
+                ck['progressCards'] = [c for c in held_cards if c not in ('constitution', 'printer', 'victory_point')]
+                for vp_card in vp_cards:
+                    next_player_state['victory_point'] = (int(next_player_state.get('victory_point') or 0)) + 1
+                    card_title = vp_card.replace('_', ' ').title()
+                    award_log = state.get('vpAwardLog') if isinstance(state.get('vpAwardLog'), list) else []
+                    award_log.append({
+                        'type': 'progress_vp',
+                        'card': card_title,
+                        'playerName': next_player_state.get('playerName') or next_player_id,
+                    })
+                    state['vpAwardLog'] = award_log
+                    record_catan2_activity(state, next_player_id, f'played {vp_card}', action='played', card=vp_card)
+                    socketio.emit('catan2_progress_card_played_broadcast', {'pid': next_player_id, 'card': vp_card, 'target': None})
+
 
         # Clear turn-specific flags and discard blocks
         state['_robberMoveAvailable'] = False

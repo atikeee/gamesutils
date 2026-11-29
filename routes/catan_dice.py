@@ -18,6 +18,91 @@ HARDCODED_36 = [
     [6, 1], [6, 2], [6, 3], [6, 4], [6, 5], [6, 6],
 ]
 
+UPPER_THRESHOLDS = {
+    7: 0.13,
+    2: 0.035,
+    12: 0.035,
+    3: 0.065,
+    11: 0.065,
+    4: 0.095,
+    10: 0.095,
+    5: 0.13,
+    9: 0.13,
+    6: 0.16,
+    8: 0.16,
+}
+
+LOWER_THRESHOLDS = {
+    7: 0.10,   # cap is 12%, natural share is 16.67%
+    6: 0.12,   # target ~14.7%
+    8: 0.12,
+    5: 0.09,   # target ~11.7%
+    9: 0.09,
+}
+def _default_dice_history_state():
+    return {
+        "total_rolls": 0,
+        "counts": {str(k): 0 for k in range(2,13)},
+        "last_sum": None,
+    }
+
+
+def _load_dice_history_state():
+    state = _default_dice_history_state()
+    if not DICE_JSON_PATH.exists():
+        return state
+
+    try:
+        with open(DICE_JSON_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            if isinstance(data.get("total_rolls"), int) and data["total_rolls"] >= 0:
+                state["total_rolls"] = data["total_rolls"]
+            raw_counts = data.get("counts")
+            if isinstance(raw_counts, dict):
+                for k in range(2,13):
+                    val = raw_counts.get(str(k), raw_counts.get(k, 0))
+                    if isinstance(val, int) and val >= 0:
+                        state["counts"][str(k)] = val
+            if isinstance(data.get("last_sum"), int) or data.get("last_sum") is None:
+                state["last_sum"] = data.get("last_sum")
+    except (json.JSONDecodeError, OSError):
+        return _default_dice_history_state()
+
+    return state
+
+
+def _pct(counts, value, total_rolls):
+    """Fraction of total rolls that landed on `value`."""
+    return counts.get(str(value), 0) / total_rolls
+
+
+def _should_reroll(roll_sum, total_rolls, counts):
+    """
+    After the first 10 rolls:
+    - Upper caps: if the candidate sum has an upper threshold and its current
+      share exceeds it, reroll.
+    - Lower floors: if any sum with a lower threshold is under its floor,
+      reroll candidates that are not themselves floor-protected sums, to
+      increase the odds of landing on an under-represented one.
+    """
+    if total_rolls < 10:
+        return False
+
+    # Upper caps: applies to any sum that has a threshold defined
+    upper = UPPER_THRESHOLDS.get(roll_sum)
+    if upper is not None and _pct(counts, roll_sum, total_rolls) > upper:
+        return True
+
+    # Lower floors: if any floored sum is under-represented, push away from
+    # candidates that aren't floored sums
+    if roll_sum not in LOWER_THRESHOLDS:
+        for value, floor in LOWER_THRESHOLDS.items():
+            if _pct(counts, value, total_rolls) < floor:
+                return True
+
+    return False
+    
 
 def generate_dice_distribution(exact=True):
     """
@@ -152,13 +237,46 @@ def generate_dice_distribution3(n=3, avoid_prob=0.75):
 
         _write_dice_pool_atomic({"pool": pool, "last_sum": new_last_sum})
         return pair
+        
+def generate_dice_dist_with_past_history(max_rerolls=10):
+    """
+    Thread-safely generates a [d1, d2] dice pair while tracking total rolls
+    and counts for [2, 6, 7, 8, 12] in /data/catan/dice.json.
+    After 10 rolls, reruns generation if the candidate sum crosses its threshold.
+    Updates total_rolls, counts, and last_sum with the final result.
+    """
+    with DICE_JSON_LOCK:
+        history = _load_dice_history_state()
+        total_rolls = history["total_rolls"]
+        counts = history["counts"]
+        last_sum = history["last_sum"]
 
+        pair = [secrets.randbelow(6) + 1, secrets.randbelow(6) + 1]
+        for _ in range(max_rerolls):
+            candidate_sum = pair[0] + pair[1]
+            if last_sum != candidate_sum and not _should_reroll(candidate_sum, total_rolls, counts):
+                break
+            pair = [secrets.randbelow(6) + 1, secrets.randbelow(6) + 1]
 
+        final_sum = pair[0] + pair[1]
+        total_rolls += 1
+        if final_sum in range(2,13):
+            counts[str(final_sum)] = counts.get(str(final_sum), 0) + 1
+
+        updated_state = {
+            "total_rolls": total_rolls,
+            "counts": counts,
+            "last_sum": final_sum,
+        }
+        _write_dice_pool_atomic(updated_state)
+        return pair
+
+    
 def roll_number_dice(state, alg=4):
-    pool = state.get("_numberDicePool")
     if alg == 1:
         return [secrets.randbelow(6) + 1, secrets.randbelow(6) + 1]
     elif alg == 2:
+        pool = state.get("_numberDicePool")
         if not pool:
             pool = generate_dice_distribution(exact=True)
             state["_numberDicePool"] = pool
@@ -166,46 +284,43 @@ def roll_number_dice(state, alg=4):
     elif alg ==3:
         return [secrets.randbelow(6) + 1, secrets.randbelow(6) + 1]
     elif alg == 4:
+        return generate_dice_dist_with_past_history()
+    elif alg == 5:
         return generate_dice_distribution3(n=2, avoid_prob=0.75)
 
-
 if __name__ == "__main__":
-    def print_distribution_report(rolls, label):
-        total = len(rolls)
-        sums = [d1 + d2 for d1, d2 in rolls]
-        sum_counts = Counter(sums)
-        theoretical_probs = {
-            2: 1 / 36, 3: 2 / 36, 4: 3 / 36, 5: 4 / 36, 6: 5 / 36, 7: 6 / 36,
-            8: 5 / 36, 9: 4 / 36, 10: 3 / 36, 11: 2 / 36, 12: 1 / 36,
-        }
-        adjacent_repeats = sum(
-            1 for i in range(1, total) if sums[i] == sums[i - 1]
-        )
-
-        print(f"\n### Distribution Report — {label} (Rolls={total})")
-        print("| Sum | Observed Count | Observed % | Expected % | Difference |")
-        print("|:---|:---|:---|:---|:---|")
-        for s in sorted(theoretical_probs.keys()):
-            count = sum_counts.get(s, 0)
-            obs_pct = (count / total) * 100
-            exp_pct = theoretical_probs[s] * 100
-            diff = obs_pct - exp_pct
-            print(f"| {s} | {count} | {obs_pct:.2f}% | {exp_pct:.2f}% | {diff:+.2f}% |")
-        print(f"Adjacent same-sum rolls: {adjacent_repeats}")
-
-    # Configure test parameters
-    num_rolls = 20
-    algorithms = {
-        1: "Alg 1 (Pure secrets)",
-        2: "Alg 2 (144-pool spaced)",
-        3: "Alg 3 (Hardcoded 36x3 shuffled)",
+    num_rolls = 100
+    theoretical_probs = {
+        2: 1 / 36, 3: 2 / 36, 4: 3 / 36, 5: 4 / 36, 6: 5 / 36, 7: 6 / 36,
+        8: 5 / 36, 9: 4 / 36, 10: 3 / 36, 11: 2 / 36, 12: 1 / 36,
     }
-    """
-    for alg_id, alg_name in algorithms.items():
-        state = {}
-        results = [roll_number_dice(state, alg=alg_id) for _ in range(num_rolls)]
-        print_distribution_report(results, alg_name)
-    """
-    #results = [roll_number_dice({}, alg=3) for _ in range(num_rolls)]
-    results = [roll_number_dice({}, alg=3) for _ in range(10)]
-    print(results)
+
+    # Optional: start clean for a repeatable 100-roll test
+    if DICE_JSON_PATH.exists():
+        DICE_JSON_PATH.unlink()
+
+    sums = []
+    for i in range(1, num_rolls + 1):
+        pair = roll_number_dice(None)
+        roll_sum = pair[0] + pair[1]
+        sums.append(roll_sum)
+        print(f"Roll {i:3d}: [{pair[0]}, {pair[1]}] -> sum = {roll_sum}")
+
+    counts = Counter(sums)
+    adjacent_repeats = sum(1 for i in range(1, len(sums)) if sums[i] == sums[i - 1])
+
+    print("\n=== Probability Distribution (100 Rolls) ===")
+    print("Sum | Count | Observed % | Expected % | Diff")
+    print("----+-------+------------+------------+--------")
+    for s in [2,12,3,11,4,10,5,9,6,8,7]:
+        c = counts.get(s, 0)
+        obs_pct = (c / num_rolls) * 100
+        exp_pct = theoretical_probs[s] * 100
+        diff = obs_pct - exp_pct
+        print(f"{s:3d} | {c:5d} | {obs_pct:9.2f}% | {exp_pct:9.2f}% | {diff:+6.2f}%")
+
+    print(f"\nAdjacent same-sum rolls: {adjacent_repeats}")
+
+    if DICE_JSON_PATH.exists():
+        with open(DICE_JSON_PATH, "r", encoding="utf-8") as f:
+            print("Saved dice.json:", json.load(f))

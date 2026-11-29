@@ -2666,3 +2666,350 @@ body.tv-mode #activityLog .log-entry:last-child {
         aspect-ratio: 0.95 / 1;   /* same ratio the JS uses on mobile */
     }
 }
+
+
+
+/* ---------- Always-Visible L-Shaped Build Toolbar ---------- */
+.c2-build-control.c2-build-l-shape {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    z-index: 5;
+    display: grid;
+    grid-template-columns: repeat(3, 40px);
+    grid-template-rows: repeat(3, 40px);
+    gap: 6px;
+    pointer-events: none; /* Allows clicking on map hexes through the empty grid slots */
+}
+
+/* Base button styling */
+.catan2-player-page .c2-build-l-shape .btn-tool {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    background: #176b5b;
+    color: #fff;
+    font-size: 1rem;
+    line-height: 1;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    cursor: pointer;
+    pointer-events: auto; /* Buttons capture clicks */
+    touch-action: manipulation;
+}
+
+.catan2-player-page .c2-build-l-shape .btn-tool:hover {
+    background: #1d8470;
+}
+
+.catan2-player-page .c2-build-l-shape .btn-tool.selected {
+    background: #0f4f43;
+    box-shadow: 0 0 0 3px #f1c40f, 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.catan2-player-page .c2-build-l-shape .btn-tool:disabled {
+    background: #b8c4bf;
+    color: #eef3f1;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+    cursor: not-allowed;
+}
+
+/* Explicit L-Shape positioning:
+   Col 1 (vertical above road): Wall (top), City (middle), Road (corner)
+   Row 3 (horizontal to right): Road, House, Knight */
+.c2-build-l-shape [data-tool="wall"]   { grid-column: 1; grid-row: 1; }
+.c2-build-l-shape [data-tool="city"]   { grid-column: 1; grid-row: 2; }
+.c2-build-l-shape [data-tool="road"]   { grid-column: 1; grid-row: 3; }
+.c2-build-l-shape [data-tool="house"]  { grid-column: 2; grid-row: 3; }
+.c2-build-l-shape [data-tool="knight"] { grid-column: 3; grid-row: 3; }
+
+/* Responsive sizing for mobile (<= 768px) */
+@media (max-width: 768px) {
+    .c2-build-control.c2-build-l-shape {
+        left: 4px;
+        bottom: 4px;
+        grid-template-columns: repeat(3, 36px);
+        grid-template-rows: repeat(3, 36px);
+        gap: 4px;
+    }
+    .catan2-player-page .c2-build-l-shape .btn-tool {
+        width: 36px;
+        min-width: 36px;
+        height: 36px;
+        min-height: 36px;
+        font-size: 0.95rem;
+    }
+}
+
+
+/* ---------- 2 Number Dice in Bottom-Right Corner ---------- */
+.c2-player-dice-corner {
+    position: absolute;
+    right: 8px;
+    bottom: 92px; /* Directly above currentTurnPlayerName */
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    pointer-events: none;
+}
+
+.c2-player-dice-corner:empty {
+    display: none;
+}
+
+.c2-player-dice-corner .dice-result {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* 🚫 Hide the 3rd (Event) die on the player page */
+.c2-player-dice-corner .catan2-event-die-face {
+    display: none !important;
+}
+
+/* 🎲 Sizing for the 2 number dice (Red & Yellow) */
+.c2-player-dice-corner .dice-face {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(3, 1fr);
+    width: 36px;
+    height: 36px;
+    padding: 5px;
+    border-radius: 7px;
+    box-sizing: border-box;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+.c2-player-dice-corner .dice-face.dice-red {
+    background: #b6423e;
+    border: 1px solid #8e302d;
+}
+
+.c2-player-dice-corner .dice-face.dice-yellow {
+    background: #f2cf4a;
+    border: 1px solid #c1a532;
+}
+
+.c2-player-dice-corner .dice-face.dice-red .die-pip {
+    background: #ffffff;
+}
+
+.c2-player-dice-corner .dice-face.dice-yellow .die-pip {
+    background: #313b32;
+}
+
+.c2-player-dice-corner .die-pip {
+    width: 6px;
+    height: 6px;
+    align-self: center;
+    justify-self: center;
+    border-radius: 50%;
+}
+
+/* Mobile responsive alignment (<= 768px) */
+@media (max-width: 768px) {
+    .c2-player-dice-corner {
+        right: 4px;
+        bottom: 80px;
+    }
+    .c2-player-dice-corner .dice-face {
+        width: 30px;
+        height: 30px;
+        padding: 4px;
+        border-radius: 6px;
+    }
+    .c2-player-dice-corner .die-pip {
+        width: 5px;
+        height: 5px;
+    }
+}
+/* Hide ONLY the yellow number die, keeping the Red die and Event die */
+.c2-player-dice-corner .dice-face.dice-yellow {
+    display: none !important;
+}
+
+/* Ensure the Event die remains visible */
+.c2-player-dice-corner .catan2-event-die-face {
+    display: grid !important;
+}
+
+/* ---------- Event Die Progress Book Highlight ---------- */
+@keyframes c2-book-pulse {
+    0%, 100% {
+        box-shadow: 0 0 0 3px #ffee00, 0 0 16px rgba(255, 238, 0, 0.85);
+        border-color: #ffee00;
+    }
+    50% {
+        box-shadow: 0 0 0 5px #ffd700, 0 0 24px rgba(255, 215, 0, 1);
+        border-color: #ffd700;
+    }
+}
+
+/* Glowing golden border matching the hex dice highlight */
+.c2-progress-book.c2-book-highlight {
+    position: relative;
+    z-index: 2;
+    animation: c2-book-pulse 1.4s ease-in-out infinite;
+    border: 2px solid #ffee00 !important;
+    border-radius: 8px;
+    background: #fffdf0 !important;
+}
+
+.c2-progress-book.c2-book-highlight .c2-progress-book-title {
+    color: #b48500 !important;
+    font-weight: 800;
+}
+
+.c2-progress-modal-buttons {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+    width: 100%;
+}
+.btn-drop {
+    background-color: #d97706 !important; /* Amber / Orange for Drop */
+    color: #fff !important;
+    padding: 10px 14px;
+    border: none;
+    border-radius: 8px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.btn-drop:hover {
+    background-color: #b45309 !important;
+}
+.c2-player-status-group-right {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    z-index: 6;
+}
+.catan2-player-page .c2-canvas-city-knight-status {
+            position: absolute !important;
+            top: 68px !important;
+            right: 8px !important;
+            left: auto !important;
+            transform: none !important;
+            z-index: 5;
+            padding: 3px 10px;
+            border: 1px solid #c9d7d3;
+            border-radius: 6px;
+            background: rgba(255, 255, 255, 0.94);
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+            font: 800 0.85rem Inter, sans-serif;
+            white-space: nowrap;
+            pointer-events: none;
+        }
+.c2-canvas-city-knight-status {
+    padding: 3px 10px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.94);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    font-family: Inter, sans-serif;
+    font-size: 0.82rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+}
+
+/* Green: Active knight strength >= Number of cities (Safe) */
+.c2-canvas-city-knight-status.is-safe {
+    color: #16a34a !important; /* Green */
+}
+
+/* Red: Number of cities > Active knight strength (At risk of Barbarian pillage) */
+.c2-canvas-city-knight-status.is-danger {
+    color: #dc2626 !important; /* Red */
+}
+
+@media (max-width: 768px) {
+    .c2-player-status-group-right {
+        top: 6px;
+        right: 6px;
+        gap: 4px;
+    }
+    .c2-canvas-city-knight-status {
+        padding: 2px 6px;
+        font-size: 0.72rem;
+    }
+}
+/* Container for top-left metropolis badges */
+.c2-game-metropolis-markers {
+    display: flex;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.94);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    pointer-events: none;
+}
+
+.c2-game-metro-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 48px;
+    color: #94a3b8; /* Dim grey when unowned */
+    opacity: 0.42;
+    transition: opacity 0.2s ease, color 0.2s ease;
+}
+
+/* Owner label on top: hidden when empty, bold uppercase when owned */
+.c2-game-metro-owner {
+    font-size: 0.72rem;
+    font-weight: 800;
+    line-height: 1.1;
+    min-height: 14px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-transform: uppercase;
+}
+.c2-game-metro-owner:empty {
+    visibility: hidden;
+}
+
+.c2-game-metro-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 28px;
+}
+
+.c2-game-metro-icon svg {
+    width: 100%;
+    height: 100%;
+}
+
+.c2-game-metro-track {
+    font-size: 0.62rem;
+    font-weight: 700;
+    line-height: 1.1;
+}
+
+/* Active / Claimed Metropolis */
+.c2-game-metro-item.is-owned {
+    opacity: 1;
+}
+.c2-game-metro-item[data-game-metro="trade"].is-owned {
+    color: #d97706; /* Gold / Amber */
+}
+.c2-game-metro-item[data-game-metro="politics"].is-owned {
+    color: #2563eb; /* Blue */
+}
+.c2-game-metro-item[data-game-metro="science"].is-owned {
+    color: #16a34a; /* Green */
+}
+

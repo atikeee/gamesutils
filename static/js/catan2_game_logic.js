@@ -105,6 +105,7 @@ async function placeSetupPiece(mouseX, mouseY, threshold) {
     }
     const junction = step.piece === 'road' ? null : getClosestJunction(mouseX, mouseY, threshold);
     const edge = step.piece === 'road' ? getClosestEdge(mouseX, mouseY, threshold, true) : null;
+    console.log('[DEBUG CLIENT SETUP] Click at:', { mouseX, mouseY, threshold, junctionFound: junction, edgeFound: edge, allJunctionsCount: allJunctions.length });
     if (!junction && !edge) {
         showMessage(step.piece === 'road' ? 'Choose an edge beside your new house or city.' : 'Choose an empty intersection.', 'error');
         return;
@@ -253,7 +254,14 @@ const PROGRESS_CARD_ACTION_HANDLERS = {
     deserter: handleDeserterProgressCard,
     alchemist: handleAlchemistProgressCard,
     inventor: handleInventorProgressCard,
-    road_building: handleRoadBuildingProgressCard
+    road_building: handleRoadBuildingProgressCard,
+    crane: handleCraneProgressCard,
+    mining: handleMiningProgressCard,
+    irrigation: handleIrrigationProgressCard,
+    medicine: handleMedicineProgressCard,
+    engineer: handleEngineerProgressCard,
+    smith: handleSmithProgressCard,
+    
 };
 const KNIGHT_LEVEL_NAMES = ['', 'basic', 'strong', 'mighty'];
 const INVENTOR_LOCKED_NUMBERS = new Set([2, 6, 8, 12]);
@@ -287,19 +295,39 @@ function getProgressCardActionConfig(cardName) {
         return unavailable(`It is ${currentPlayer}'s turn. Play ${displayName} on your own turn to collect the selected cards automatically.`);
     }
 
-    if (PROGRESS_CARD_PASSIVE_CARDS.has(cardName)) {
-        return unavailable('This card is a victory point. It scores automatically, stays in your hand, and does not need to be played.');
-    }
+    // 1. Master Merchant: pick an opponent with >= victory points
     if (cardName === 'master_merchant') {
-        const choices = getOpponentChoices(opponent => (Number(opponent.score) || 0) > myScore);
-        return choices.length
-            ? { title: displayName, message: 'Choose a player with more victory points to see their hand.', choices }
-            : unavailable('No player has more victory points than you.');
-    }
-    if (cardName === 'spy') {
         const choices = getOpponentChoices(opponent => (Number(opponent.score) || 0) >= myScore);
+        const hasOpponents = choices.length > 0;
+
+        return {
+            title: formatCardName(cardName),
+            message: hasOpponents
+                ? 'Choose an opponent with equal or more victory points to view their hand:'
+                : 'No opponent has equal or more victory points than you.',
+            choices: choices,
+            disabledPlay: !hasOpponents
+        };
+    }
+
+    // 2. Trade Monopoly: choose 1 commodity (paper, coin, or cloth)
+    if (cardName === 'trade_monopoly') {
+        return {
+            title: formatCardName(cardName),
+            message: 'Name 1 commodity. Each opponent who has it must give you 1 card (hands are not revealed):',
+            choices: ['paper', 'coin', 'cloth'].map(value => ({
+                value,
+                label: formatCardName(value),
+                image: `/static/images/catan/${value}.webp`
+            }))
+        };
+    }
+
+
+    if (cardName === 'spy') {
+        const choices = getOpponentChoices(() => true);
         return choices.length
-            ? { title: displayName, message: 'Choose a player with the same or more victory points to see their Progress Cards.', choices }
+            ? { title: displayName, message: 'Choose a player to see their Progress Cards.', choices }
             : unavailable('No player has the same or more victory points than you.');
     }
     if (cardName === 'resource_monopoly') {
@@ -309,11 +337,32 @@ function getProgressCardActionConfig(cardName) {
             choices: ['wood', 'brick', 'rock', 'sheep', 'hay'].map(value => ({ value, label: formatCardName(value), image: `/static/images/catan/${value}.webp` }))
         };
     }
-    if (cardName === 'trade_monopoly') {
+    
+    if (cardName === 'medicine') {
+        const hand = player?.hand || [];
+        const rockCount = hand.filter(c => c === 'rock' || c === 'ore').length;
+        const hayCount = hand.filter(c => c === 'hay' || c === 'grain').length;
+        const hasHouseToUpgrade = (player?.structures || []).some(s => s.type === 'house');
+        const hasCitiesLeft = (player?.structures || []).filter(s => s.type === 'city').length < PLAYER_PIECE_LIMITS.city;
+
+        if (!hasHouseToUpgrade) {
+            return unavailable('You have no settlements to upgrade to a city.');
+        }
+        if (!hasCitiesLeft) {
+            return unavailable('You have already placed all 4 cities.');
+        }
+        if (rockCount < 2 || hayCount < 1) {
+            return {
+                title: displayName,
+                message: `You need at least 2 rock and 1 hay to use Medicine. You have ${rockCount} rock and ${hayCount} hay.`,
+                choices: [],
+                disabledPlay: true
+            };
+        }
         return {
             title: displayName,
-            message: 'Take 1 selected commodity from each opponent who has it.',
-            choices: ['paper', 'coin', 'cloth'].map(value => ({ value, label: formatCardName(value), image: `/static/images/catan/${value}.webp` }))
+            message: 'Upgrade a settlement to a city for 2 rock and 1 hay instead of 3 rock and 2 hay.',
+            choices: []
         };
     }
     if (cardName === 'deserter') {
@@ -329,6 +378,29 @@ function getProgressCardActionConfig(cardName) {
             ? { title: displayName, message: 'Choose the level of the free knight to place.', choices }
             : unavailable('You have no knight available to place.');
     }
+    if (cardName === 'smith') {
+        const levelCounts = updatePlayerKnightLevelCounts(player);
+        const knights = (player?.structures || []).filter(structure => structure.type === 'knight');
+        const upgradableKnights = knights.filter(knight => {
+            const level = Math.max(1, Math.min(3, Number(knight.knightLevel) || 1));
+            return !getKnightLevelUpBlockReason(player, level, levelCounts);
+        });
+        if (upgradableKnights.length === 0) {
+            return {
+                title: displayName,
+                message: knights.length === 0
+                    ? 'You have no knights on the board to promote.'
+                    : 'None of your knights can be promoted right now (check level limits or Politics level 3 requirement).',
+                choices: [],
+                disabledPlay: true
+            };
+        }
+        return {
+            title: displayName,
+            message: `Promote up to ${Math.min(2, upgradableKnights.length)} of your knights by 1 level each for free.`,
+            choices: []
+        };
+    }
     if (cardName === 'alchemist') {
         if (allPlayersData._currentTurnPlayerId !== PLAYER_ID || allPlayersData._turnRolled === true) {
             return unavailable('Alchemist must be played on your turn before rolling the dice.');
@@ -343,9 +415,9 @@ function getProgressCardActionConfig(cardName) {
             ]
         };
     }
+    
     return { title: displayName, message: '', choices: [] };
 }
-
 function showProgressCardActionModal(config, cardName) {
     const modal = document.getElementById('progressCardActionModal');
     const title = document.getElementById('progressCardActionTitle');
@@ -353,22 +425,50 @@ function showProgressCardActionModal(config, cardName) {
     const choicesContainer = document.getElementById('progressCardActionChoices');
     const notesDisplay = document.getElementById('progressCardActionNotes');
     const confirmButton = document.getElementById('confirmProgressCardAction');
+    const dropButton = document.getElementById('dropProgressCardAction');
     const cancelButton = document.getElementById('cancelProgressCardAction');
+
     const groups = config.groups || [{ name: null, label: '', choices: config.choices || [], pickLimit: config.pickLimit || 1 }];
     const selections = groups.map(() => []);
     const requiredCount = group => Math.min(group.pickLimit || 1, group.choices.filter(choice => !choice.disabled).length);
+
     const refreshConfirm = () => {
-        confirmButton.disabled = groups.some((group, index) => selections[index].length < requiredCount(group));
+        const meetsChoices = !groups.some((group, index) => selections[index].length < requiredCount(group));
+        confirmButton.disabled = !isMyTurn || Boolean(config.disabledPlay) || !meetsChoices;
     };
 
     title.textContent = config.title;
     message.textContent = config.message;
     message.hidden = !config.message;
+
     const note = window.CATAN2_PROGRESS_CARD_NOTES?.[cardName] || '';
     notesDisplay.textContent = note;
     notesDisplay.hidden = !note;
-    confirmButton.textContent = config.confirmLabel || 'Confirm';
-    cancelButton.hidden = config.unavailable === true;
+
+    confirmButton.textContent = 'Play';
+    confirmButton.disabled = Boolean(config.disabledPlay) || (config.choices && config.choices.length === 0);
+    confirmButton.hidden = false;
+    const isMyTurn = allPlayersData._gameStarted !== false &&
+                     allPlayersData._currentTurnPlayerId === PLAYER_ID &&
+                     allPlayersData._turnPhase !== 'setup';
+
+    // Disable "Play" if it's not your turn, or if action config disabled it
+    confirmButton.disabled = !isMyTurn || Boolean(config.disabledPlay);
+    if (!isMyTurn) {
+        confirmButton.title = 'You can only play progress cards on your turn.';
+    } else {
+        confirmButton.title = 'Play this progress card';
+    }
+    
+    if (dropButton) 
+    {
+        dropButton.disabled = false;
+        dropButton.hidden = false;
+    }
+    if (cancelButton) {
+        cancelButton.hidden = false;
+        cancelButton.disabled = false;
+    }
     choicesContainer.replaceChildren();
 
     groups.forEach((group, groupIndex) => {
@@ -396,15 +496,10 @@ function showProgressCardActionModal(config, cardName) {
             label.textContent = choice.label;
             button.appendChild(label);
             button.addEventListener('click', () => {
-                // Keep only the most recent clicks, up to the group's pick limit.
                 const selected = selections[groupIndex].filter(value => value !== choice.value);
                 selected.push(choice.value);
                 selections[groupIndex] = selected.slice(-(group.pickLimit || 1));
                 buttons.forEach(({ element, value }) => element.classList.toggle('selected', selections[groupIndex].includes(value)));
-                if (choice.description !== undefined) {
-                    notesDisplay.textContent = `${choice.label}: ${choice.description}`;
-                    notesDisplay.hidden = false;
-                }
                 refreshConfirm();
             });
             groupElement.appendChild(button);
@@ -412,27 +507,36 @@ function showProgressCardActionModal(config, cardName) {
         });
         choicesContainer.appendChild(groupElement);
     });
+
     refreshConfirm();
 
     return new Promise(resolve => {
-        const finish = confirmed => {
+        const cleanup = (action) => {
             modal.classList.add('hidden');
-            confirmButton.removeEventListener('click', onConfirm);
-            cancelButton.removeEventListener('click', onCancel);
-            cancelButton.hidden = false;
+            confirmButton.removeEventListener('click', onPlay);
+            dropButton?.removeEventListener('click', onDrop);
+            cancelButton?.removeEventListener('click', onCancel);
+
             const choice = config.groups
                 ? Object.fromEntries(groups.map((group, index) => [group.name, selections[index][0]]))
                 : (config.pickLimit || 1) > 1 ? selections[0] : selections[0][0] ?? null;
-            resolve({ confirmed, choice });
-        };
-        const onConfirm = () => finish(true);
-        const onCancel = () => finish(false);
 
-        confirmButton.addEventListener('click', onConfirm);
-        cancelButton.addEventListener('click', onCancel);
+            resolve({ action, choice });
+        };
+
+        const onPlay = () => cleanup('play');
+        const onDrop = () => cleanup('drop');
+        const onCancel = () => cleanup('cancel');
+
+        confirmButton.addEventListener('click', onPlay);
+        dropButton?.addEventListener('click', onDrop);
+        cancelButton?.addEventListener('click', onCancel);
+
         modal.classList.remove('hidden');
     });
 }
+
+
 
 function announceProgressCardPlay(playerId, cardName, detail, logMessage, target) {
     const displayName = formatCardName(cardName);
@@ -485,54 +589,97 @@ function selectProgressCardBoardTool(tool, prompt) {
 }
 
 async function handleMasterMerchantProgressCard({ choice }) {
-    const opponent = allPlayersData[choice];
-    const opponentName = opponent?.playerName || choice;
-    const hand = opponent?.hand || [];
-    if (hand.length === 0) {
-        showMessage(`${opponentName} has no cards to take.`, 'error');
+    const opponentId = choice;
+    const opponent = allPlayersData[opponentId];
+    const opponentName = opponent?.playerName || opponentId;
+    const opponentHand = opponent?.hand || [];
+
+    if (opponentHand.length === 0) {
+        showMessage(`${opponentName} has no cards in hand.`, 'error');
         return;
     }
-    const pickCount = Math.min(2, hand.length);
+
+    const pickCount = Math.min(2, opponentHand.length);
+
+    // Open view of opponent's hand
     const selection = await showProgressCardActionModal({
         title: `${opponentName}'s Hand`,
-        message: `Select ${pickCount} card${pickCount === 1 ? '' : 's'}. Your most recent ${pickCount} click${pickCount === 1 ? '' : 's'} will be taken.`,
-        choices: hand.map((card, index) => ({ value: index, label: formatCardName(card), image: `/static/images/catan/${card}.webp` })),
+        message: `Select ${pickCount} card(s) to take:`,
+        choices: opponentHand.map((card, index) => ({
+            value: index,
+            label: formatCardName(card),
+            image: `/static/images/catan/${card}.webp`
+        })),
         pickLimit: pickCount,
         confirmLabel: 'Take cards'
     }, 'master_merchant');
-    if (!selection.confirmed) return;
+
+    if (!selection || selection.action === 'cancel' || selection.action === 'drop') {
+        return;
+    }
+
+    const chosenIndices = Array.isArray(selection.choice) ? selection.choice : [selection.choice];
+    if (chosenIndices.length === 0 || chosenIndices[0] === null) {
+        showMessage('Select the cards to take.', 'error');
+        return;
+    }
 
     savePlayerStateToHistory();
-    const takenCards = [...selection.choice].sort((first, second) => second - first).map(index => hand.splice(index, 1)[0]);
+
+    // Deduct cards from opponent hand
+    const sortedIndices = [...chosenIndices].sort((a, b) => b - a);
+    const takenCards = [];
+    for (const index of sortedIndices) {
+        if (index >= 0 && index < opponentHand.length) {
+            takenCards.push(opponentHand.splice(index, 1)[0]);
+        }
+    }
+
+    // Add to current player's hand
     allPlayersData[PLAYER_ID].hand.push(...takenCards);
+
     removeOwnProgressCard('master_merchant');
+
     await finishProgressCardPlay(
         'master_merchant',
         `You took ${takenCards.map(formatCardName).join(' and ')} from ${opponentName}.`,
-        `takes ${takenCards.length} card${takenCards.length === 1 ? '' : 's'} from ${opponentName}`,
+        `took ${takenCards.length} card(s) from ${opponentName}`,
         opponentName
     );
 }
+
 
 let monopolyRequestPending = false;
 
 async function handleMonopolyProgressCard(choice, cardName) {
     if (monopolyRequestPending) return;
-    if (allPlayersData._currentTurnPlayerId !== PLAYER_ID) {
-        await showProgressCardActionModal(getProgressCardActionConfig(cardName), cardName);
+    if (!choice) {
+        showMessage(`Choose a ${cardName === 'resource_monopoly' ? 'resource' : 'commodity'} first.`, 'error');
         return;
     }
+
+    if (allPlayersData._currentTurnPlayerId !== PLAYER_ID) {
+        showMessage('Monopoly cards must be played on your turn.', 'error');
+        return;
+    }
+
     monopolyRequestPending = true;
     const selectionKey = cardName === 'resource_monopoly' ? 'resource' : 'commodity';
+
     try {
         const response = await fetch(`/catan2/progress_card/${cardName}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ player_id: PLAYER_ID, [selectionKey]: choice })
         });
+
         const result = await response.json();
-        if (!response.ok || result.status !== 'success') throw new Error(result.message || 'Could not play Monopoly.');
+        if (!response.ok || result.status !== 'success') {
+            throw new Error(result.message || 'Could not play Monopoly.');
+        }
+
         await refreshCatanState();
+        showMessage(`${formatCardName(cardName)} played on ${formatCardName(choice)}.`);
     } catch (error) {
         showMessage(error.message, 'error');
     } finally {
@@ -548,10 +695,14 @@ async function handleResourceMonopolyProgressCard({ choice }) {
     await handleMonopolyProgressCard(choice, 'resource_monopoly');
 }
 
+
+
+
 async function handleBishopProgressCard() {
     savePlayerStateToHistory();
     allPlayersData._robberMoveAvailable = true;
     allPlayersData._robberMovePlayerId = PLAYER_ID;
+    allPlayersData._robberMoveMode = 'bishop';
     removeOwnProgressCard('bishop');
     await finishProgressCardPlay('bishop', 'Select the Robber tool, then click a hex to move the robber.');
 }
@@ -569,6 +720,112 @@ async function handleWarlordProgressCard() {
     });
     removeOwnProgressCard('warlord');
     await finishProgressCardPlay('warlord', `Activated ${knights.length} knight${knights.length === 1 ? '' : 's'} for free.`);
+}
+
+async function handleCraneProgressCard() {
+    savePlayerStateToHistory();
+    allPlayersData._craneActivePlayerId = PLAYER_ID; // Top-level flag, immune to normalization!
+    removeOwnProgressCard('crane');
+    await finishProgressCardPlay('crane', 'Crane played: Your next city improvement upgrade requires 1 less commodity.');
+}
+async function handleSmithProgressCard() {
+    savePlayerStateToHistory();
+    const player = allPlayersData[PLAYER_ID];
+    if (!player.citiesAndKnights) player.citiesAndKnights = normalizeCitiesAndKnightsState();
+    // Clear any previous per-knight smithPromoted flags when a new Smith card is played
+    (player.structures || []).forEach(structure => {
+        if (structure.type === 'knight') delete structure.smithPromoted;
+    });
+    player.citiesAndKnights.smithPromotionsRemaining = 2;
+    allPlayersData._smithPromotionsRemaining = 2;
+    allPlayersData._smithActivePlayerId = PLAYER_ID;
+    removeOwnProgressCard('smith');
+    await finishProgressCardPlay('smith', 'Smith active: Click up to 2 of your knights and tap Upgrade to promote each by 1 level for free.');
+}
+
+
+function getPlayerAdjacentHexCountByResource(playerId, resourceType) {
+    const structures = (allPlayersData[playerId]?.structures || []).filter(
+        structure => (structure.type === 'house' || structure.type === 'city') && structure.junction
+    );
+    const matchingTiles = new Set();
+    structures.forEach(structure => {
+        getTilesAdjacentToJunction(structure.junction).forEach(tile => {
+            if (tile.type === resourceType) {
+                matchingTiles.add(`${tile.q},${tile.r}`);
+            }
+        });
+    });
+    return matchingTiles.size;
+}
+
+async function handleMiningProgressCard() {
+    savePlayerStateToHistory();
+    const hexCount = getPlayerAdjacentHexCountByResource(PLAYER_ID, 'rock');
+    const gained = hexCount * 2;
+    for (let i = 0; i < gained; i++) {
+        allPlayersData[PLAYER_ID].hand.push('rock');
+    }
+    removeOwnProgressCard('mining');
+    if (gained > 0) {
+        socket.emit('catan2_card_pick_log', {
+            pid: PLAYER_ID,
+            log: 'resource-pick',
+            resources: { rock: gained },
+            count: gained
+        });
+    }
+    await finishProgressCardPlay(
+        'mining',
+        gained > 0 ? `Gained ${gained} rock from ${hexCount} adjacent mountain hex${hexCount === 1 ? '' : 'es'}.` : 'No adjacent mountain hexes; gained 0 rock.',
+        `played mining and gained ${gained} rock`
+    );
+}
+
+async function handleIrrigationProgressCard() {
+    savePlayerStateToHistory();
+    const hexCount = getPlayerAdjacentHexCountByResource(PLAYER_ID, 'hay');
+    const gained = hexCount * 2;
+    for (let i = 0; i < gained; i++) {
+        allPlayersData[PLAYER_ID].hand.push('hay');
+    }
+    removeOwnProgressCard('irrigation');
+    if (gained > 0) {
+        socket.emit('catan2_card_pick_log', {
+            pid: PLAYER_ID,
+            log: 'resource-pick',
+            resources: { hay: gained },
+            count: gained
+        });
+    }
+    await finishProgressCardPlay(
+        'irrigation',
+        gained > 0 ? `Gained ${gained} hay from ${hexCount} adjacent field hex${hexCount === 1 ? '' : 'es'}.` : 'No adjacent field hexes; gained 0 hay.',
+        `played irrigation and gained ${gained} hay`
+    );
+}
+
+async function handleMedicineProgressCard() {
+    savePlayerStateToHistory();
+    const player = allPlayersData[PLAYER_ID];
+    if (!player.citiesAndKnights) player.citiesAndKnights = normalizeCitiesAndKnightsState();
+    player.citiesAndKnights.medicineActive = true;
+    allPlayersData._medicineActivePlayerId = PLAYER_ID;
+    removeOwnProgressCard('medicine');
+    selectProgressCardBoardTool('city', 'Medicine active: Click one of your settlements to upgrade to a city for 2 rock and 1 hay.');
+    await finishProgressCardPlay('medicine', 'Your next city upgrade costs 2 rock and 1 hay.');
+}
+
+async function handleEngineerProgressCard() {
+    savePlayerStateToHistory();
+    const player = allPlayersData[PLAYER_ID];
+    if (!player.citiesAndKnights) player.citiesAndKnights = normalizeCitiesAndKnightsState();
+    player.citiesAndKnights.engineerActive = true;
+    allPlayersData._freeWalls = 1;
+    allPlayersData._freeWallsPlayerId = PLAYER_ID;
+    removeOwnProgressCard('engineer');
+    selectProgressCardBoardTool('wall', 'Engineer active: Click one of your cities without a wall to build a city wall for free.');
+    await finishProgressCardPlay('engineer', 'Your next city wall is free.');
 }
 
 async function handleSpyProgressCard({ choice }) {
@@ -593,13 +850,15 @@ async function handleSpyProgressCard({ choice }) {
         })),
         confirmLabel: 'Take card'
     }, 'spy');
-    if (!selection.confirmed || selection.choice === null) return;
+    
+    if (!selection || selection.action !== 'play' || selection.choice === null) return;
 
     savePlayerStateToHistory();
     removeOwnProgressCard('spy');
     const [stolenCard] = opponentCards.splice(selection.choice, 1);
     allPlayersData[PLAYER_ID].citiesAndKnights.progressCards.push(stolenCard);
     await finishProgressCardPlay('spy', `You took ${formatCardName(stolenCard)} from ${opponentName}.`, `played spy on ${opponentName}`, opponentName);
+
 }
 
 function handleDeserterProgressCard({ choice }) {
@@ -750,13 +1009,17 @@ function normalizeCitiesAndKnightsState(source = {}) {
             mighty: boundedCount(knights.mighty, 2)
         },
         progressCards: Array.isArray(source.progressCards)
-            ? source.progressCards.filter(card => typeof card === 'string').slice(0, 5)
+            ? source.progressCards.filter(card => typeof card === 'string').slice(0, 4)
             : [],
         pendingProgressReplacement: source.pendingProgressReplacement === true,
         pendingDiscardedProgressCard: typeof source.pendingDiscardedProgressCard === 'string'
             ? source.pendingDiscardedProgressCard : null,
         cityWalls: boundedCount(source.cityWalls, 3),
-        metropolis: ['trade', 'politics', 'science'].includes(source.metropolis) ? source.metropolis : ''
+        medicineActive: source.medicineActive === true,
+        engineerActive: source.engineerActive === true,
+        metropolis: ['trade', 'politics', 'science'].includes(source.metropolis) ? source.metropolis : '',
+        craneActive: source.craneActive === true,
+        smithPromotionsRemaining: boundedCount(source.smithPromotionsRemaining, 2)
     };
 }
 
@@ -958,6 +1221,13 @@ async function applyBoardPieceAction(action) {
 function canKnightTakeAction(knight) {
     return knight?.active === true && knight.activatedThisTurn !== true;
 }
+function getSmithPromotionsRemaining(player = allPlayersData[PLAYER_ID]) {
+    const fromPlayer = Number(player?.citiesAndKnights?.smithPromotionsRemaining) || 0;
+    const fromGlobal = allPlayersData._smithActivePlayerId === PLAYER_ID
+        ? (Number(allPlayersData._smithPromotionsRemaining) || 0)
+        : 0;
+    return Math.max(fromPlayer, fromGlobal);
+}
 
 function openKnightActionMenu(knight) {
     setKnightMenuToolbarLock(true);
@@ -972,14 +1242,26 @@ function openKnightActionMenu(knight) {
     const attackButton = document.querySelector('[data-knight-action="attack"]');
     const activateButton = document.querySelector('[data-knight-action="activate"]');
 
+    // Always hide the old free-up button
+    if (freeUpButton) {
+        freeUpButton.hidden = true;
+        freeUpButton.style.display = 'none';
+    }
+
+    const smithRemaining = getSmithPromotionsRemaining(player);
+    const smithAlreadyUsedOnThisKnight = smithRemaining > 0 && knight.smithPromoted === true;
+
     document.getElementById('knightActionTitle').textContent = `${levelNames[level]} Knight (${knight.active ? 'active' : 'inactive'})`;
-    const levelUpBlockReason = getKnightLevelUpBlockReason(player, level, levelCounts);
-    freeUpButton.disabled = Boolean(levelUpBlockReason);
-    freeUpButton.title = levelUpBlockReason || `Free level up to ${levelNames[level + 1]}`;
-    freeUpButton.setAttribute('aria-label', freeUpButton.title);
+    const levelUpBlockReason = getKnightLevelUpBlockReason(player, level, levelCounts)
+        || (smithAlreadyUsedOnThisKnight ? 'Smith can only promote each knight by 1 level (choose another knight)' : null);
+
     payUpButton.disabled = Boolean(levelUpBlockReason);
-    payUpButton.title = levelUpBlockReason || `Pay 1 rock and 1 sheep to level up to ${levelNames[level + 1]}`;
+    payUpButton.title = levelUpBlockReason
+        || (smithRemaining > 0
+            ? `Free Smith promotion to ${levelNames[level + 1]} (${smithRemaining} left)`
+            : `Pay 1 rock and 1 sheep to level up to ${levelNames[level + 1]}`);
     payUpButton.setAttribute('aria-label', payUpButton.title);
+
     const activationWait = knight.active && knight.activatedThisTurn === true;
     moveButton.disabled = !canKnightTakeAction(knight);
     moveButton.title = activationWait ? 'Wait until your next turn after activating this knight'
@@ -1008,25 +1290,37 @@ async function applyKnightAction(action) {
     const modal = document.getElementById('knightActionModal');
     let actionMessage;
 
-    if (action === 'free-up') {
+    if (action === 'pay-up') {
+        const smithRemaining = getSmithPromotionsRemaining(player);
+        if (smithRemaining > 0 && knight.smithPromoted === true) {
+            showMessage('Smith can only promote each knight once. Select a different knight.', 'error');
+            return;
+        }
         const blockReason = getKnightLevelUpBlockReason(player, level, updatePlayerKnightLevelCounts(player));
         if (blockReason) {
             showMessage(`${blockReason}.`, 'error');
             return;
         }
-        savePlayerStateToHistory();
-        knight.knightLevel = level + 1;
-        actionMessage = `leveled up a knight to ${['', 'basic', 'strong', 'mighty'][knight.knightLevel]}`;
-    } else if (action === 'pay-up') {
-        const blockReason = getKnightLevelUpBlockReason(player, level, updatePlayerKnightLevelCounts(player));
-        if (blockReason) {
-            showMessage(`${blockReason}.`, 'error');
-            return;
+        if (smithRemaining > 0) {
+            savePlayerStateToHistory();
+            knight.knightLevel = level + 1;
+            const nextRemaining = smithRemaining - 1;
+            player.citiesAndKnights.smithPromotionsRemaining = nextRemaining;
+            allPlayersData._smithPromotionsRemaining = nextRemaining;
+            if (nextRemaining > 0) {
+                knight.smithPromoted = true;
+            } else {
+                allPlayersData._smithActivePlayerId = null;
+                structures.forEach(s => { if (s.type === 'knight') delete s.smithPromoted; });
+            }
+            actionMessage = `promoted a knight to ${['', 'basic', 'strong', 'mighty'][knight.knightLevel]} for free with Smith`;
+        } else {
+            if (!checkAndDeductCards(PLAYER_ID, 'knight', true)) return;
+            knight.knightLevel = level + 1;
+            actionMessage = `paid rock and sheep to level up a knight to ${['', 'basic', 'strong', 'mighty'][knight.knightLevel]}`;
         }
-        if (!checkAndDeductCards(PLAYER_ID, 'knight', true)) return;
-        knight.knightLevel = level + 1;
-        actionMessage = `paid rock and sheep to level up a knight to ${['', 'basic', 'strong', 'mighty'][knight.knightLevel]}`;
-    } else if (action === 'activate') {
+    } 
+    else if (action === 'activate') { // <-- Added the closing curly brace '}' right before this line!
         if (knight.active) return;
         const grainIndex = player.hand.indexOf('hay');
         if (grainIndex < 0) {
@@ -1038,13 +1332,16 @@ async function applyKnightAction(action) {
         knight.active = true;
         knight.activatedThisTurn = true;
         actionMessage = 'activated a knight';
-    } else if (action === 'remove') {
+    } 
+    else if (action === 'remove') {
         savePlayerStateToHistory();
         structures.splice(knightIndex, 1);
         actionMessage = 'removed a knight from the board';
-    } else {
+    } 
+    else{
         return;
     }
+
 
     updatePlayerKnightLevelCounts(player);
     selectedKnightActionTarget = null;
@@ -1071,28 +1368,47 @@ async function upgradeProgressBook(track) {
         showMessage(`${track[0].toUpperCase()}${track.slice(1)} is already at the maximum level.`, 'error');
         return;
     }
-
     const commodity = PROGRESS_BOOK_COMMODITIES[track];
-    const cost = currentLevel + 1;
+    //const hasCraneDiscount = allPlayersData._craneActivePlayerId === PLAYER_ID;
+    const hasCraneDiscount = player.citiesAndKnights?.craneActive === true || allPlayersData._craneActivePlayerId === PLAYER_ID;
+    const baseCost = currentLevel + 1;
+    const cost = hasCraneDiscount ? Math.max(0, baseCost - 1) : baseCost;
     const hand = player.hand || [];
     const available = hand.filter(card => card === commodity).length;
+
     if (available < cost) {
-        showMessage(`You need ${cost} ${commodity} to upgrade ${track}.`, 'error');
+        const discountNotice = hasCraneDiscount ? ' (with Crane discount)' : '';
+        showMessage(`You need ${cost} ${commodity} to upgrade ${track}${discountNotice}.`, 'error');
         return;
     }
 
     savePlayerStateToHistory();
     for (let cardNumber = 0; cardNumber < cost; cardNumber++) {
-        hand.splice(hand.indexOf(commodity), 1);
+        const cardIdx = hand.indexOf(commodity);
+        if (cardIdx >= 0) hand.splice(cardIdx, 1);
     }
     improvements[track] = currentLevel + 1;
-    showMessage(`${track[0].toUpperCase()}${track.slice(1)} upgraded to level ${improvements[track]}.`);
+
+    // Single-use: consume the Crane discount
+    if (hasCraneDiscount) {
+        allPlayersData._craneActivePlayerId = null;
+        player.citiesAndKnights.craneActive = false;
+    }
+
+    const upgradeMessage = hasCraneDiscount
+        ? `${track[0].toUpperCase()}${track.slice(1)} upgraded to level ${improvements[track]} with Crane discount (-1 ${commodity}).`
+        : `${track[0].toUpperCase()}${track.slice(1)} upgraded to level ${improvements[track]}.`;
+
+    showMessage(upgradeMessage);
     socket.emit('catan2_game_action_log', {
         pid: PLAYER_ID,
-        message: `upgraded ${track} to level ${improvements[track]}`
+        message: hasCraneDiscount
+            ? `upgraded ${track} to level ${improvements[track]} using Crane (-1 ${commodity})`
+            : `upgraded ${track} to level ${improvements[track]}`
     });
     updatePlayerUI();
     await saveAllPlayerStatesToBackend();
+
 }
 
 let selectedProgressBookTrack = null;
@@ -1130,10 +1446,7 @@ function dismissPlayerMessage() {
 }
 
 function showMessage(message, type = 'info') {
-    if (![
-        'Click a hex to move the robber.',
-        'That player no longer has a card available to steal.'
-    ].includes(message)) return;
+    if (!message) return;
     if (isGamePage) {
         const notification = document.createElement('div');
         notification.className = `game-toast ${type === 'error' ? 'game-toast-error' : 'game-toast-info'}`;
@@ -1416,7 +1729,32 @@ function updateBoardEditingUI() {
         swapButton.setAttribute('aria-pressed', String(selectedTool === 'swap'));
     }
 }
+function confirmReset() {
+    const dialog = document.getElementById('resetDialog');
+    if (!dialog) {
+        // Fallback to standard browser confirm if dialog element is missing
+        return Promise.resolve(window.confirm('Are you sure you want to reset the game? All player seats and progress will be cleared.'));
+    }
+    return new Promise(resolve => {
+        let confirmed = false;
 
+        // Directly listen to the confirm button click
+        const confirmBtn = dialog.querySelector('.game-dialog-confirm') || dialog.querySelector('[value="confirm"]');
+        const onConfirm = () => { confirmed = true; };
+        confirmBtn?.addEventListener('click', onConfirm, { once: true });
+
+        const onClose = () => {
+            dialog.removeEventListener('close', onClose);
+            confirmBtn?.removeEventListener('click', onConfirm);
+            resolve(confirmed || dialog.returnValue === 'confirm');
+        };
+
+        dialog.addEventListener('close', onClose, { once: true });
+        dialog.onclick = event => { if (event.target === dialog) dialog.close('cancel'); };
+        dialog.showModal();
+    });
+}
+/*
 function confirmReset() {
     const dialog = document.getElementById('resetDialog');
     return new Promise(resolve => {
@@ -1426,6 +1764,7 @@ function confirmReset() {
         dialog.showModal();
     });
 }
+*/
 
 function undoBuilderLastAction() {
     if (!isGamePage) return;
@@ -1753,6 +2092,13 @@ async function undoPlayerLastAction() {
     const snapshot = undoStack.pop();
     allPlayersData = JSON.parse(JSON.stringify(snapshot.state));
     allPlayersData._undoStack = undoStack;
+
+    if (isCatan2RobberRoller() || allPlayersData._robberPending || allPlayersData.lastDiceRoll?.dice?.[0] + allPlayersData.lastDiceRoll?.dice?.[1] === 7) {
+    
+        allPlayersData._robberMoveAvailable = true;
+        allPlayersData._robberMovePlayerId = PLAYER_ID;
+        selectedPlayerTool = 'robber';
+    }
     selectedHandCards = [];
     pendingResourceCards = [];
     selectedPlayerTool = null;
@@ -1933,7 +2279,7 @@ async function loadBoardTilesFromBackend() {
             if (builderHistoryStack.length === 0) saveBuilderState();
             if (!isGamePage) showMessage('Board tiles loaded successfully!');
         } else {
-            showMessage((result.message || "No saved board tiles found.") + ' Displaying default board tiles.', 'info');
+            //showMessage((result.message || "No saved board tiles found.") + ' Displaying default board tiles.', 'info');
             boardTiles = [
                 { q: 0, r: -2, type: 'rock', number: 10 },
                 { q: 1, r: -2, type: 'sheep', number: 2 },
@@ -1963,7 +2309,7 @@ async function loadBoardTilesFromBackend() {
     } catch (e) {
         boardEditingAllowed = false;
         updateBoardEditingUI();
-        showMessage('Network error loading board tiles: ' + e.message + '. Displaying default board tiles.', 'error');
+        //showMessage('Network error loading board tiles: ' + e.message + '. Displaying default board tiles.', 'error');
         console.error('Error loading board tiles from backend:', e);
         boardTiles = [
             { q: 0, r: -2, type: 'rock', number: 10 },
@@ -2127,6 +2473,7 @@ async function loadAllStatesFromBackend() {
         renderVpAwardLog();
         renderActivityLog();
         renderLastGameDiceRoll();
+        updateGamePhaseAndMetropolisUI();
     }
     //await loadRobberStateFromBackend();
     drawBoard();
@@ -2139,9 +2486,26 @@ async function resetgame()
             });
             const result = await response.json();
             if (result.status === 'success') {
-                await refreshCatanState();
+                // Immediately reset local player state object so UI clears even if a hook fails
+                allPlayersData = JSON.parse(JSON.stringify(init_player_data));
+                allPlayersData._undoStack = [];
+                allPlayersData._turnOrder = [];
+                allPlayersData._currentTurnPlayerId = null;
+                allPlayersData._turnRolled = false;
+                allPlayersData._gameStarted = false;
+                allPlayersData._turnPhase = null;
+                selectedHandCards = [];
+                pendingResourceCards = [];
+                builderHistoryStack = [];
+                try {
+                    await refreshCatanState();
+                } catch (e) {
+                    console.warn('refreshCatanState warning after reset:', e);
+                }
+                drawBoard();
                 showMessage(result.message);
             } else {
+
                 console.error('Error reseting game:', result.message);
                 showMessage('Error reseting game: ' + result.message, 'error');
             }
@@ -2302,6 +2666,7 @@ function isRobberAdjacentToJunction(junction) {
     return getTilesAdjacentToJunction(junction).some(tile => tile.q === robber.q && tile.r === robber.r);
 }
 
+
 function getRobberVictimChoices(tile) {
     return Object.keys(allPlayersData)
         .filter(playerId => playerId.startsWith('player') && playerId !== PLAYER_ID && isActiveCatanPlayer(playerId))
@@ -2312,30 +2677,123 @@ function getRobberVictimChoices(tile) {
         ))
         .map(playerId => ({
             value: playerId,
-            label: shortPlayerName(allPlayersData[playerId].playerName),
-            disabled: !(allPlayersData[playerId].hand || []).length
+            label: shortPlayerName(allPlayersData[playerId].playerName)
         }));
 }
 
 async function chooseRobberVictim(tile) {
-    const choices = getRobberVictimChoices(tile);
-    if (!choices.length) return;
-    const canSteal = true;
-    const result = await showProgressCardActionModal({
-        title: 'Steal a card',
-        message: 'Please ask all players with 8+ cards to drop their cards. Choose a player beside the robber.',
-        choices,
-        confirmLabel: canSteal ? 'Steal card' : 'OK',
-        unavailable: !canSteal
-    });
-    if (!result.confirmed || !canSteal) return;
-    const victim = getRobberVictimChoices(tile).find(choice => choice.value === result.choice && !choice.disabled);
-    if (!victim) {
-        showMessage('That player no longer has a card available to steal.');
+    const isBishop = allPlayersData._robberMoveMode === 'bishop';
+    allPlayersData._robberMoveMode = null; // Reset immediately so subsequent moves/7s are normal
+
+    const victims = getRobberVictimChoices(tile);
+
+    // If Bishop was played: automatically steal from ALL adjacent opponents without asking
+    if (isBishop) {
+        if (victims.length === 0) {
+            showMessage('Bishop placed: No opponents with cards adjacent to this hex.');
+            return;
+        }
+
+        await loadAllPlayerStatesFromBackend();
+        savePlayerStateToHistory();
+
+        const stolenLog = [];
+        for (const victim of victims) {
+            const victimId = victim.value;
+            const targetHand = allPlayersData[victimId]?.hand || [];
+            if (targetHand.length > 0) {
+                const randomIndex = Math.floor(Math.random() * targetHand.length);
+                const stolenCard = targetHand.splice(randomIndex, 1)[0];
+                allPlayersData[PLAYER_ID].hand.push(stolenCard);
+
+                const victimName = allPlayersData[victimId]?.playerName || victimId;
+                stolenLog.push(victimName);
+                socket.emit('catan2_game_action_log', {
+                    pid: PLAYER_ID,
+                    message: `stole from ${victimName} using Bishop`,
+                    action: 'stole',
+                    target_name: victimName
+                });
+            }
+        }
+
+        await saveAllPlayerStatesToBackend(true);
+        updatePlayerUI();
+
+        if (stolenLog.length > 0) {
+            showMessage(`Bishop: Stole cards from ${stolenLog.join(', ')}.`);
+        } else {
+            showMessage('Bishop placed (no cards stolen).');
+        }
         return;
     }
-    await stealCards(PLAYER_ID, victim.value, false);
+
+    // Normal robber move (rolling 7 or Knight attack): prompt for 1 victim
+    const choices = victims.length > 0
+        ? victims
+        : [{ value: 'none', label: 'None (No steal)' }];
+
+    const modal = document.getElementById('progressCardActionModal');
+    const title = document.getElementById('progressCardActionTitle');
+    const message = document.getElementById('progressCardActionMessage');
+    const choicesContainer = document.getElementById('progressCardActionChoices');
+    const notesDisplay = document.getElementById('progressCardActionNotes');
+    const confirmButton = document.getElementById('confirmProgressCardAction');
+    const dropButton = document.getElementById('dropProgressCardAction');
+    const cancelButton = document.getElementById('cancelProgressCardAction');
+
+    title.textContent = 'Steal a card';
+    message.textContent = victims.length > 0
+        ? 'Tap a player to steal a random card:'
+        : 'No eligible opponents adjacent to this hex.';
+    message.hidden = false;
+    if (notesDisplay) notesDisplay.hidden = true;
+
+    // Hide extra modal footer buttons for true 1-click selection
+    if (confirmButton) confirmButton.hidden = true;
+    if (dropButton) dropButton.hidden = true;
+    if (cancelButton) cancelButton.hidden = true;
+
+    choicesContainer.replaceChildren();
+
+    // Show modal and wait for direct tap on player choice
+    const selectedVictim = await new Promise(resolve => {
+        choices.forEach(choice => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'c2-progress-action-choice';
+            button.style.minHeight = '48px';
+            button.style.fontSize = '1.05rem';
+            button.style.fontWeight = '700';
+
+            const label = document.createElement('span');
+            label.textContent = choice.label;
+            button.appendChild(label);
+
+            button.addEventListener('click', () => {
+                modal.classList.add('hidden');
+                if (confirmButton) confirmButton.hidden = false;
+                if (dropButton) dropButton.hidden = false;
+                if (cancelButton) cancelButton.hidden = false;
+                resolve(choice.value);
+            });
+
+            choicesContainer.appendChild(button);
+        });
+
+        modal.classList.remove('hidden');
+    });
+
+    // If "None" was clicked, exit cleanly without stealing
+    if (!selectedVictim || selectedVictim === 'none') {
+        showMessage('Robber placed (no card stolen).');
+        return;
+    }
+
+    // Execute steal immediately
+    await stealCards(PLAYER_ID, selectedVictim);
 }
+
 
 async function finishRobberMove(tile) {
     const currentRobber = allPlayersData.robber;
@@ -2953,7 +3411,7 @@ canvas.addEventListener('click', async (event) => {
         }
     }
 
-    if (actionSuccessful) {
+        if (actionSuccessful) {
         if (isPlayerPage) {
             const actionMessages = {
                 house: 'built a house',
@@ -2975,20 +3433,24 @@ canvas.addEventListener('click', async (event) => {
                 const merchantTile = boardTiles.find(tile => tile.q === allPlayersData.merchant?.q && tile.r === allPlayersData.merchant?.r);
                 socket.emit('catan2_progress_card_played', { pid: PLAYER_ID, card: 'merchant', target: merchantTile?.type || null });
             }
+
+            // Always clear tool state when robber or merchant placement completes
             if (toolAtClick === 'robber' || toolAtClick === 'merchant') {
                 selectedPlayerTool = null;
             }
+
+            // 🎯 TRIGGER STEAL: Immediately prompt to choose victim after robber moves!
             if (toolAtClick === 'robber') {
-                if (!canPlayerMoveRobber()) await chooseRobberVictim(allPlayersData.robber);
+                await chooseRobberVictim(allPlayersData.robber);
             } else {
                 await saveAllPlayerStatesToBackend();
             }
-            //fix : add code to show in game play. 
         } else if (isGamePage) {
             saveBuilderState();
             await saveBoardTilesToBackend();
         }
     }
+
     drawBoard();
 });
 
@@ -3011,7 +3473,11 @@ if (isGamePage) {
         } else if (tool === 'shuffle-numbers') {
             shuffleNumbers();
         } else if (tool === 'reset-game') {
-            if (await confirmReset()) await resetgame();
+            const shouldReset = await confirmReset();
+            if (shouldReset) {
+                await resetgame();
+            }
+            //if (await confirmReset()) await resetgame();
         }
         updateBoardEditingUI();
         drawBoard();
@@ -3041,23 +3507,40 @@ if (isPlayerPage) {
 
         const actionButton = event.target.closest('[data-knight-action]');
         if (!actionButton || actionButton.disabled) return;
+      
         if (actionButton.dataset.knightAction === 'attack') {
             const attackingKnight = selectedKnightActionTarget;
             if (!canKnightTakeAction(attackingKnight) || !isRobberAdjacentToJunction(attackingKnight.junction)) return;
+
             savePlayerStateToHistory();
+            
+            // 1. Deactivate knight
             attackingKnight.active = false;
+
+            // 2. Arm robber move flags
             allPlayersData._robberMoveAvailable = true;
             allPlayersData._robberMovePlayerId = PLAYER_ID;
+            
+            // 3. Explicitly select the robber tool so the glow stays on!
+            selectedPlayerTool = 'robber';
+
             selectedKnightActionTarget = null;
             knightActionModal.classList.add('hidden');
             setKnightMenuToolbarLock(false);
-            showMessage('Attack ready. Click a hex to move the robber.');
-            socket.emit('catan2_game_action_log', { pid: PLAYER_ID, message: 'moved robber' });
+
+            showMessage('Knight attacked! Click a hex on the board to move the robber.');
+            socket.emit('catan2_game_action_log', { pid: PLAYER_ID, message: 'used an active knight to drive away the robber' });
+
+            // 4. Update UI and draw the persistent robber glow
+            updateRobberToolAvailability();
             drawBoard();
             updatePlayerUI();
-            await saveAllPlayerStatesToBackend();
+
+            // 5. Force save state with the robber move flags intact
+            await saveAllPlayerStatesToBackend(true);
             return;
         }
+
         if (actionButton.dataset.knightAction === 'move') {
             if (!canKnightTakeAction(selectedKnightActionTarget)) return;
             selectedKnightToMove = selectedKnightActionTarget;
@@ -3211,7 +3694,7 @@ if (isPlayerPage) {
 
     progressCardButton.addEventListener('click', () => {
         const progressCards = allPlayersData[PLAYER_ID].citiesAndKnights.progressCards;
-        if (progressCards.length >= 5) {
+        if (progressCards.length >= 4) {
             openProgressCardDiscardChoices();
             return;
         }
@@ -3224,7 +3707,7 @@ if (isPlayerPage) {
             if (!['trade', 'politics', 'science'].includes(track)) return;
 
             const progressCards = allPlayersData[PLAYER_ID].citiesAndKnights.progressCards;
-            if (progressCards.length >= 5) {
+            if (progressCards.length >= 4) {
                 progressCardModal.classList.add('hidden');
                 openProgressCardDiscardChoices();
                 return;
@@ -3244,7 +3727,12 @@ if (isPlayerPage) {
 
             await loadAllPlayerStatesFromBackend();
             updatePlayerUI();
-            showMessage(`Drew a ${track[0].toUpperCase()}${track.slice(1)} progress card.`);
+            if (result.auto_played_vp) {
+                showMessage(`Drew ${formatCardName(result.card)}! Automatically revealed for +1 Victory Point!`);
+            } else {
+                showMessage(`Drew a ${track[0].toUpperCase()}${track.slice(1)} progress card.`);
+            }
+
         });
     });
 
@@ -3311,9 +3799,25 @@ function checkAndDeductCards(playerId, actionType, recordUndo = false) {
         allPlayersData._freeRoads--;
         return true;
     }
+    const player = allPlayersData[playerId];
+    const hasEngineerFreeWall = actionType === 'wall' && (
+        player?.citiesAndKnights?.engineerActive === true
+        || (allPlayersData._freeWalls > 0 && allPlayersData._freeWallsPlayerId === playerId)
+    );
+    if (hasEngineerFreeWall) {
+        if (recordUndo) savePlayerStateToHistory();
+        if (player?.citiesAndKnights) player.citiesAndKnights.engineerActive = false;
+        allPlayersData._freeWalls = 0;
+        allPlayersData._freeWallsPlayerId = null;
+        return true;
+    }
+    const hasMedicineDiscount = actionType === 'city' && (
+        player?.citiesAndKnights?.medicineActive === true
+        || allPlayersData._medicineActivePlayerId === playerId
+    );
     const playerHand = allPlayersData[playerId].hand;
-    const requiredCards = CARD_COSTS[actionType];
-
+    const requiredCards = hasMedicineDiscount ? { rock: 2, hay: 1 } : CARD_COSTS[actionType];
+    
     if (!requiredCards) {
         console.error(`Unknown action type: ${actionType}`);
         return false;
@@ -3346,6 +3850,10 @@ function checkAndDeductCards(playerId, actionType, recordUndo = false) {
                 playerHand.splice(index, 1); // Remove one instance of the card
             }
         }
+    }
+    if (hasMedicineDiscount) {
+        if (player?.citiesAndKnights) player.citiesAndKnights.medicineActive = false;
+        allPlayersData._medicineActivePlayerId = null;
     }
     console.log(`Deducted cards for ${actionType}. New hand:`, playerHand);
     return true; // Cards deducted successfully
@@ -3459,61 +3967,52 @@ function resizeCanvas() {
 function updatePlayerUI() {
     calculatepointsandcards();
     if (!isPlayerPage || !allPlayersData[PLAYER_ID]) return;
-
+    updateCanvasCityKnightStatus();
     const playerNameDisplay = document.getElementById('playerNameDisplay');
-    if (window.PLAYER_NAME) allPlayersData[PLAYER_ID].playerName = shortPlayerName(window.PLAYER_NAME);
+    if (window.PLAYER_NAME && isActiveCatanPlayer(PLAYER_ID)) {
+        allPlayersData[PLAYER_ID].playerName = shortPlayerName(window.PLAYER_NAME);
+    }
     if (playerNameDisplay) playerNameDisplay.textContent = allPlayersData[PLAYER_ID].playerName;
+
     const scoreDisplay = document.getElementById('playerScoreDisplay');
     if (scoreDisplay) scoreDisplay.textContent = String(Number(allPlayersData[PLAYER_ID].score) || 0);
 
     const handCardsDiv = document.getElementById('handCards');
     if (handCardsDiv) {
 
-        const resourceTypes = ['wood', 'sheep', 'rock', 'brick', 'hay', 'paper', 'cloth', 'coin'];
+        const resourceTypes = ['wood', 'sheep', 'rock', 'brick', 'hay', 'cloth', 'coin' , 'paper'];
         const resourceCounts = allPlayersData[PLAYER_ID].hand.reduce((counts, resourceType) => {
             counts[resourceType] = (counts[resourceType] || 0) + 1;
             return counts;
         }, {});
         resourceTypes.forEach(resourceType => {
             const count = resourceCounts[resourceType] || 0;
-            const existingCard = handCardsDiv.querySelector(`[data-resource-type="${resourceType}"]`);
-            if (existingCard) {
-                const selectedCount = selectedHandCards.filter(resource => resource === resourceType).length;
-                const remainingCount = Math.max(0, count - selectedCount);
-                if (existingCard.dataset.count !== String(count)) existingCard.dataset.count = count;
-                const badge = existingCard.querySelector('.hand-card-count');
-                if (badge.textContent !== String(remainingCount)) badge.textContent = remainingCount;
-                existingCard.setAttribute('aria-label', `${count} ${resourceType} cards`);
-                existingCard.classList.toggle('selected', selectedCount > 0);
-                existingCard.classList.toggle('hand-resource-empty', remainingCount === 0);
-                if (remainingCount === 0) existingCard.setAttribute('aria-hidden', 'true');
-                else existingCard.removeAttribute('aria-hidden');
-                return;
+            const selectedCount = selectedHandCards.filter(resource => resource === resourceType).length;
+            const remainingCount = Math.max(0, count - selectedCount);
+
+            let cardItem = handCardsDiv.querySelector(`[data-resource-type="${resourceType}"]`);
+            if (!cardItem) {
+                cardItem = document.createElement('div');
+                cardItem.classList.add('card-item', 'resource-card');
+                cardItem.dataset.resourceType = resourceType;
+                cardItem.addEventListener('click', () => toggleCardSelection(cardItem, resourceType));
+
+                const countBadge = document.createElement('span');
+                countBadge.classList.add('hand-card-count');
+                cardItem.appendChild(countBadge);
+                handCardsDiv.appendChild(cardItem);
             }
-            const cardItem = document.createElement('div');
-            cardItem.classList.add('card-item');
-            cardItem.classList.add('resource-card'); // Add resource-card class for background image styling
-            cardItem.dataset.resourceType = resourceType; // Set data-resource-type for CSS background image
+
             cardItem.dataset.count = count;
+            cardItem.querySelector('.hand-card-count').textContent = remainingCount;
             cardItem.setAttribute('aria-label', `${count} ${resourceType} cards`);
-            cardItem.addEventListener('click', () => toggleCardSelection(cardItem, resourceType));
-            if (count === 0) {
-                cardItem.classList.add('hand-resource-empty');
-                cardItem.setAttribute('aria-hidden', 'true');
-            }
+            cardItem.classList.toggle('selected', selectedCount > 0);
 
-            const countBadge = document.createElement('span');
-            countBadge.classList.add('hand-card-count');
-            countBadge.textContent = count;
-            cardItem.appendChild(countBadge);
-
-            // Apply 'selected' class if the card is in the selectedHandCards array
-            //if (selectedHandCards.includes(resourceType)) {
-              //  cardItem.classList.add('selected');
-            //}
-            
-            handCardsDiv.appendChild(cardItem);
+            // Placeholder styling: dimmed when 0, full opacity when owned
+            cardItem.classList.toggle('hand-resource-empty', remainingCount === 0);
+            cardItem.style.pointerEvents = count > 0 ? 'auto' : 'none';
         });
+
         document.getElementById('handCardCount').textContent = allPlayersData[PLAYER_ID].hand.length;
         console.log(`Client: updatePlayerUI - Hand cards rendered. Current hand: ${JSON.stringify(allPlayersData[PLAYER_ID].hand)}`);
     }
@@ -3570,6 +4069,7 @@ function resolveProgressCardImageUrl(cardName) {
 
 function updateCitiesAndKnightsTracker() {
     if (!isPlayerPage || !allPlayersData[PLAYER_ID]) return;
+    updateEventDieBookHighlight();
     const player = allPlayersData[PLAYER_ID];
     player.citiesAndKnights = normalizeCitiesAndKnightsState(player.citiesAndKnights);
     const state = player.citiesAndKnights;
@@ -3647,7 +4147,7 @@ function updateCitiesAndKnightsTracker() {
             card.addEventListener('click', () => activateProgressCard(index));
             progressCardsContainer.appendChild(card);
         });
-        for (let slot = state.progressCards.length; slot < 5; slot++) {
+        for (let slot = state.progressCards.length; slot < 4; slot++) {
             const placeholder = document.createElement('div');
             placeholder.className = 'c2-progress-card c2-progress-card-empty';
             placeholder.setAttribute('aria-hidden', 'true');
@@ -3657,22 +4157,89 @@ function updateCitiesAndKnightsTracker() {
     const progressCardCount = document.getElementById('progressCardCount');
     if (progressCardCount) progressCardCount.textContent = String(state.progressCards.length);
 }
-
 async function activateProgressCard(cardIndex) {
     if (allPlayersData._turnPhase === 'setup') return;
+
     const player = allPlayersData[PLAYER_ID];
     const progressCards = player?.citiesAndKnights?.progressCards;
     const cardName = progressCards?.[cardIndex];
     if (!cardName) return;
 
     const config = getProgressCardActionConfig(cardName);
-    const confirmation = await showProgressCardActionModal(config, cardName);
-    if (!confirmation.confirmed || config.unavailable) return;
+    const result = await showProgressCardActionModal(config, cardName);
 
+    // 1️⃣ CANCEL: Just close modal and do nothing
+    if (!result || result.action === 'cancel') {
+        return;
+    }
+
+    // 2️⃣ DROP: Immediately drop the card from hand without taking any action
+    if (result.action === 'drop') {
+        savePlayerStateToHistory();
+
+        // Remove the card from player hand safely
+        const targetIndex = progressCards.indexOf(cardName);
+        if (cardIndex >= 0 && cardIndex < progressCards.length && progressCards[cardIndex] === cardName) {
+            progressCards.splice(cardIndex, 1);
+        } else {
+            // Fallback: remove one instance of this card if index shifted
+            const targetIndex = progressCards.indexOf(cardName);
+            if (targetIndex >= 0) progressCards.splice(targetIndex, 1);
+        }
+
+        // Reset any pending deserter tool state if active
+        if (cardName === 'deserter') {
+            pendingDeserterLevel = null;
+            if (selectedPlayerTool === 'deserter') selectedPlayerTool = null;
+        }
+        updatePlayerUI();
+        await saveAllPlayerStatesToBackend(true);
+
+        socket.emit('catan2_game_action_log', {
+            pid: PLAYER_ID,
+            message: `dropped ${formatCardName(cardName)}`,
+            action: 'progress_drop'
+        });
+        showMessage(`Dropped ${formatCardName(cardName)}.`);
+        return;
+    }
+
+    // 3️⃣ PLAY: Card action is executed
+    // Special case for Victory Point cards (Printer, Constitution, victory_point)
+    if (['printer', 'constitution', 'victory_point'].includes(cardName)) {
+        savePlayerStateToHistory();
+        progressCards.splice(cardIndex, 1);
+
+        // Award +1 Victory Point
+        player.victory_point = (Number(player.victory_point) || 0) + 1;
+
+        const log = Array.isArray(allPlayersData.vpAwardLog) ? allPlayersData.vpAwardLog : [];
+        log.push({
+            type: 'progress_vp',
+            card: formatCardName(cardName),
+            playerName: player.playerName
+        });
+        allPlayersData.vpAwardLog = log;
+
+        updatePlayerUI();
+        await saveAllPlayerStatesToBackend(true);
+
+        socket.emit('catan2_game_action_log', {
+            pid: PLAYER_ID,
+            message: `revealed ${formatCardName(cardName)} for +1 Victory Point!`,
+            action: 'played',
+            card: cardName
+        });
+        showMessage(`+1 Victory Point added to your score!`);
+        return;
+    }
+
+    // Standard card actions
     if (['merchant', 'deserter', 'inventor'].includes(cardName) && (selectedRoadToMove || selectedKnightToMove)) {
         showMessage('Finish moving your road or knight first.', 'error');
         return;
     }
+
     if (cardName === 'merchant') {
         selectProgressCardBoardTool('merchant', 'Click a hex to place the Merchant.');
         return;
@@ -3680,11 +4247,13 @@ async function activateProgressCard(cardIndex) {
 
     const handler = PROGRESS_CARD_ACTION_HANDLERS[cardName];
     if (handler) {
-        await handler({ cardName, choice: confirmation.choice });
+        await handler({ cardName, choice: result.choice });
         return;
     }
+
     await playSimpleProgressCard(cardName, 'Resolve its effect manually.');
 }
+
 
 function updateResourceSelectionTray(mode = 'take') {
     const tray = document.getElementById('resourceSelectionTray');
@@ -3745,30 +4314,45 @@ function clearResourceSelection(forcedMode) {
     }
     updateResourceSelectionTray(mode);
 }
-
+let isCardOperationPending = false;
 async function commitPendingResourceCards() {
     if (allPlayersData._turnPhase === 'setup') return;
-    if (pendingResourceCards.length === 0) return;
+    if (pendingResourceCards.length === 0 || isCardOperationPending) return;
 
+    isCardOperationPending = true;
     const selectedResources = [...pendingResourceCards];
     const counts = selectedResources.reduce((result, resourceType) => {
         result[resourceType] = (result[resourceType] || 0) + 1;
         return result;
     }, {});
-    savePlayerStateToHistory();
-    allPlayersData[PLAYER_ID].hand.push(...selectedResources);
-    pendingResourceCards = [];
-    updateResourceSelectionTray('take');
-    socket.emit('catan2_card_pick_log', {
-        pid: PLAYER_ID,
-        log: 'resource-pick',
-        resources: counts,
-        count: selectedResources.length
-    });
-    await saveAllPlayerStatesToBackend();
-    updatePlayerUI();
-    showMessage(`Added ${selectedResources.length} card${selectedResources.length === 1 ? '' : 's'} to your hand.`);
+
+    try {
+        // Fetch latest state from server first to ensure we have the most accurate hand
+        await loadAllPlayerStatesFromBackend();
+
+        savePlayerStateToHistory();
+        allPlayersData[PLAYER_ID].hand.push(...selectedResources);
+        pendingResourceCards = [];
+        updateResourceSelectionTray('take');
+
+        socket.emit('catan2_card_pick_log', {
+            pid: PLAYER_ID,
+            log: 'resource-pick',
+            resources: counts,
+            count: selectedResources.length
+        });
+
+        await saveAllPlayerStatesToBackend(true);
+        updatePlayerUI();
+        showMessage(`Added ${selectedResources.length} card(s) to your hand.`);
+    } catch (err) {
+        console.error('Card pick error:', err);
+    } finally {
+        isCardOperationPending = false;
+    }
 }
+
+
 
 function toggleCardSelection(cardElement, resourceType) {
     if (pendingResourceCards.length > 0) {
@@ -3794,99 +4378,96 @@ function toggleCardSelection(cardElement, resourceType) {
     updateResourceSelectionTray('drop');
     console.log('Selected cards:', selectedHandCards);
 }
+
 async function transferOrDropSelectedCards(currentPlayerId, targetPlayerId) {
-    if (allPlayersData._turnPhase === 'setup') return;
+    if (allPlayersData._turnPhase === 'setup' || isCardOperationPending) return;
     if (selectedHandCards.length === 0) {
         showMessage('No cards selected to transfer/drop.', 'error');
         return;
     }
-    const transferredCards = [...selectedHandCards];
-    const cardCounts = transferredCards.reduce((counts, resourceType) => {
-        counts[resourceType] = (counts[resourceType] || 0) + 1;
-        return counts;
-    }, {});
-    if (targetPlayerId === 'NA' && allPlayersData._pendingDiscards?.[currentPlayerId]) {
-        try {
-            const response = await fetch('/catan2/discard_cards', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ player_id: currentPlayerId, cards: transferredCards })
-            });
-            const result = await response.json();
-            if (!response.ok || result.status !== 'success') throw new Error(result.message || 'Could not drop cards.');
-            selectedHandCards = [];
-            document.getElementById('selectedCardCount').textContent = '0';
-            updateResourceSelectionTray('drop');
-            socket.emit('catan2_game_action_log', { pid: currentPlayerId, action: 'dropped', cards: cardCounts, message: 'dropped cards after a seven' });
-            await loadAllPlayerStatesFromBackend();
-            updatePlayerUI();
-        } catch (error) {
-            showMessage(error.message, 'error');
-        }
-        return;
-    }
-    //fix: add code to update counter
-    savePlayerStateToHistory(); // Save current state before modification
-    selectedHandCards.forEach(item => {
-        //console.log('item'+item);
-        if (targetPlayerId !== 'NA' && allPlayersData[targetPlayerId]) {
-            allPlayersData[targetPlayerId].hand.push(item);
-            const index = allPlayersData[currentPlayerId].hand.indexOf(item);
-            if (index > -1) {
-                allPlayersData[currentPlayerId].hand.splice(index, 1); 
-            }
-            showMessage(`Transferred 1 ${item} to ${allPlayersData[targetPlayerId].playerName}.`);
-        } else if (targetPlayerId === 'NA') {
-            const index = allPlayersData[currentPlayerId].hand.indexOf(item);
-            if (index > -1) {
-                allPlayersData[currentPlayerId].hand.splice(index, 1); 
-            }
-            showMessage(`Dropped 1 ${item}.`);
-        }
-    });
 
-    selectedHandCards = [];
-    document.getElementById('selectedCardCount').textContent = '0';
-    updateResourceSelectionTray('drop');
-    const resourceTypes = ['wood', 'brick', 'rock', 'sheep', 'hay', 'paper', 'cloth', 'coin'];
-    const cardSummary = resourceTypes
-        .filter(type => cardCounts[type])
-        .map(type => `${cardCounts[type]} ${type[0].toUpperCase()}${type.slice(1)}`)
-        .join(', ');
-    const actionMessage = targetPlayerId === 'NA'
-        ? `dropped ${cardSummary}`
-        : `gave ${cardSummary} to ${allPlayersData[targetPlayerId].playerName}`;
-    socket.emit('catan2_game_action_log', {
-        pid: currentPlayerId, message: actionMessage, cards: cardCounts,
-        action: targetPlayerId === 'NA' ? 'dropped' : 'gave',
-        target: targetPlayerId === 'NA' ? null : targetPlayerId
-    });
-    await saveAllPlayerStatesToBackend(); // Save changes to backend
-    updatePlayerUI(); 
-    showMessage('Card operation completed.');
-}
-async function stealCards(currentPlayerId, targetPlayerId) {
-    if (allPlayersData._turnPhase === 'setup') return;
-    savePlayerStateToHistory(); // Save current state before modification
-    const targetHandCards = allPlayersData[targetPlayerId].hand;
-    let stolenCard = null;
-    if (targetHandCards.length > 0) {
-        const randomIndex = Math.floor(Math.random() * targetHandCards.length);
-        stolenCard = targetHandCards[randomIndex];
-        allPlayersData[targetPlayerId].hand.splice(randomIndex, 1);
-        allPlayersData[currentPlayerId].hand.push(stolenCard);
-    }
-    
-    await saveAllPlayerStatesToBackend(); // Save changes to backend
-    if (stolenCard) {
+    isCardOperationPending = true;
+    try {
+        // 1. Snapshot selections FIRST
+        const transferredCards = [...selectedHandCards];
+        selectedHandCards = [];
+        document.getElementById('selectedCardCount').textContent = '0';
+        updateResourceSelectionTray('drop');
+
+        // 2. Refresh server state
+        await loadAllPlayerStatesFromBackend();
+
+        const cardCounts = transferredCards.reduce((counts, resourceType) => {
+            counts[resourceType] = (counts[resourceType] || 0) + 1;
+            return counts;
+        }, {});
+
+        savePlayerStateToHistory();
+
+        // 3. Deduct from sender and add to recipient
+        transferredCards.forEach(item => {
+            const index = allPlayersData[currentPlayerId].hand.indexOf(item);
+            if (index > -1) {
+                allPlayersData[currentPlayerId].hand.splice(index, 1);
+                if (targetPlayerId !== 'NA' && allPlayersData[targetPlayerId]) {
+                    allPlayersData[targetPlayerId].hand.push(item);
+                }
+            }
+        });
+
         socket.emit('catan2_game_action_log', {
             pid: currentPlayerId,
-            message: `stole from ${allPlayersData[targetPlayerId].playerName}`
+            message: targetPlayerId === 'NA' ? 'dropped cards' : `gave cards to ${allPlayersData[targetPlayerId]?.playerName}`,
+            cards: cardCounts,
+            action: targetPlayerId === 'NA' ? 'dropped' : 'gave',
+            target: targetPlayerId === 'NA' ? null : targetPlayerId
         });
+
+        await saveAllPlayerStatesToBackend(true);
+        updatePlayerUI();
+    } finally {
+        isCardOperationPending = false;
     }
-    updatePlayerUI(); 
-    showMessage('Card steal completed.');
 }
+
+
+
+async function stealCards(currentPlayerId, targetPlayerId) {
+    if (allPlayersData._turnPhase === 'setup') return;
+
+    // Refresh state first so victim's hand is authoritative
+    await loadAllPlayerStatesFromBackend();
+
+    const targetHand = allPlayersData[targetPlayerId]?.hand || [];
+    if (targetHand.length === 0) {
+        showMessage('That player has no cards to steal.', 'error');
+        return;
+    }
+
+    savePlayerStateToHistory();
+
+    // Pick random card from victim
+    const randomIndex = Math.floor(Math.random() * targetHand.length);
+    const stolenCard = targetHand[randomIndex];
+
+    allPlayersData[targetPlayerId].hand.splice(randomIndex, 1);
+    allPlayersData[currentPlayerId].hand.push(stolenCard);
+
+    // Save with forceSave=true so backend receives the transfer
+    await saveAllPlayerStatesToBackend(true);
+    updatePlayerUI();
+
+    const victimName = allPlayersData[targetPlayerId]?.playerName || targetPlayerId;
+    socket.emit('catan2_game_action_log', {
+        pid: currentPlayerId,
+        message: `stole from ${victimName}`,
+        action: 'stole',
+        target_name: victimName
+    });
+
+    showMessage(`You stole a card from ${victimName}.`);
+}
+
 
 /**
  * Rolls two dice 
@@ -4063,7 +4644,7 @@ function showSharedDiceRoll(finalDice, finalEventFace, fixedNumberDice = false) 
         drawBoard();
 
         diceOverlayHideTimeout = window.setTimeout(dismissDiceRollOverlay, 5000);
-    }, 1500);
+    }, 700);
 }
 
 
@@ -4120,7 +4701,6 @@ socket.on('catan2_end_turn_rejected', data => {
     clearTurnRequestPending();
     showMessage(data.message || 'You cannot end the turn right now.', 'error');
 });
-
 socket.on('catan2_turn_ended_broadcast', data => {
     allPlayersData._currentTurnPlayerId = data?.current_player || null;
     allPlayersData._turnRolled = data?.turn_rolled === true;
@@ -4131,10 +4711,31 @@ socket.on('catan2_turn_ended_broadcast', data => {
     allPlayersData._freeRoadsPlayerId = null;
     allPlayersData._undoStack = [];
     allPlayersData._pendingDiscards = {};
+
+    // Clear active card states and discounts for the ending turn
+    allPlayersData._craneActivePlayerId = null;
+    allPlayersData._medicineActivePlayerId = null;
+    allPlayersData._freeWalls = 0;
+    allPlayersData._freeWallsPlayerId = null;
+    allPlayersData._smithActivePlayerId = null;
+    allPlayersData._smithPromotionsRemaining = 0;
+
+    if (allPlayersData[PLAYER_ID]?.citiesAndKnights) {
+        allPlayersData[PLAYER_ID].citiesAndKnights.smithPromotionsRemaining = 0;
+        allPlayersData[PLAYER_ID].citiesAndKnights.craneActive = false;
+        allPlayersData[PLAYER_ID].citiesAndKnights.medicineActive = false;
+        allPlayersData[PLAYER_ID].citiesAndKnights.engineerActive = false;
+    }
+
+    (allPlayersData[PLAYER_ID]?.structures || []).forEach(s => {
+        if (s.type === 'knight') delete s.smithPromoted;
+    });
+
     updateUndoButton();
     clearTurnRequestPending();
     updateRobberToolAvailability();
     renderGameScoreboard();
+
     if (isPlayerPage && data?.current_player === PLAYER_ID) {
         showMessage(allPlayersData._turnPhase === 'setup'
             ? 'Your setup turn. Place your pieces, then tap the tick.'
@@ -4142,6 +4743,7 @@ socket.on('catan2_turn_ended_broadcast', data => {
     } else if (isPlayerPage && data?.previous_player === PLAYER_ID) {
         showMessage(`Turn passed to ${allPlayersData[data.current_player]?.playerName || 'the next player'}.`);
     }
+    document.querySelectorAll('[data-progress-book]').forEach(btn => btn.classList.remove('c2-book-highlight'));
 });
 
 socket.on('catan2_roll_dice_broadcast', (data) => {
@@ -4169,6 +4771,7 @@ socket.on('catan2_roll_dice_broadcast', (data) => {
     renderGameScoreboard();
     showSharedDiceRoll(dice, eventFace, data?.alchemist === true);
     drawBoard();
+    updateEventDieBookHighlight();
 });
 
 let progressCardPopupTimeout = null;
@@ -4386,10 +4989,10 @@ function renderActivityLog() {
     });
 }
 
+
+// ✅ NEW: Victory points only count when the card is played
 function getPlayerVictoryPoints(player) {
-    return (Number(player.victory_point) || 0) + (player.citiesAndKnights?.progressCards || []).filter(card =>
-        ['victory_point', 'printer', 'constitution'].includes(card)
-    ).length;
+    return Number(player.victory_point) || 0;
 }
 
 function getPlayerMetropolisCount(playerId) {
@@ -4752,6 +5355,161 @@ function refreshCatanState() {
     })();
     return stateRefreshPromise;
 }
+/**
+ * Updates the top-middle canvas indicator with combined totals for ALL players:
+ * C = Combined cities across all players
+ * K = Combined knight strength across all players (Combined active strength)
+ * Text color is RED if Total Cities > Total Active Knights, otherwise GREEN.
+ */
+function updateCanvasCityKnightStatus() {
+    if (!isPlayerPage) return;
+
+    const badge = document.getElementById('canvasCityKnightStatus');
+    const textEl = document.getElementById('canvasCityKnightText');
+    if (!badge || !textEl) return;
+
+    let totalCities = 0;
+    let totalKnightStrength = 0;
+    let totalActiveKnightStrength = 0;
+
+    const knightStrength = k => Math.max(1, Math.min(3, Number(k.knightLevel) || 1));
+
+    // Iterate through all players on the board
+    Object.keys(allPlayersData).forEach(pId => {
+        if (!pId.startsWith('player')) return;
+        const player = allPlayersData[pId];
+        if (!player || !Array.isArray(player.structures)) return;
+
+        player.structures.forEach(structure => {
+            if (structure.type === 'city') {
+                totalCities++;
+            } else if (structure.type === 'knight') {
+                const str = knightStrength(structure);
+                totalKnightStrength += str;
+                if (structure.active === true) {
+                    totalActiveKnightStrength += str;
+                }
+            }
+        });
+    });
+
+    // Format: C = 5   K = 5(4)
+    textEl.innerHTML = `C = ${totalCities} &nbsp; K = ${totalKnightStrength}(${totalActiveKnightStrength})`;
+
+    // RED if cities exceed active knight defense, GREEN otherwise
+    const isDanger = totalCities > totalActiveKnightStrength;
+    badge.classList.toggle('is-danger', isDanger);
+    badge.classList.toggle('is-safe', !isDanger);
+}
+
+
+
+/**
+ * Highlights the progress book matching the event die roll:
+ * - yellow_city -> trade
+ * - blue_city   -> politics
+ * - green_city  -> science
+ * - black_ship  -> no highlight (clears active highlight)
+ */
+function updateEventDieBookHighlight() {
+    if (!isPlayerPage) return;
+
+    const eventFace = allPlayersData.lastDiceRoll?.event_die;
+    
+    const eventToTrack = {
+        'yellow_city': 'trade',
+        'blue_city': 'politics',
+        'green_city': 'science'
+    };
+
+    const targetTrack = eventToTrack[eventFace] || null;
+
+    document.querySelectorAll('[data-progress-book]').forEach(button => {
+        const matches = Boolean(targetTrack && button.dataset.progressBook === targetTrack);
+        button.classList.toggle('c2-book-highlight', matches);
+    });
+}
+
+/**
+ * Renders the 3 Metropolis markers on the Game page:
+ * - Shows the owner player's name above the icon in their color.
+ * - Shows "Unowned" and remains grey if no player owns it.
+function renderGameMetropolisMarkers() {
+    if (!isGamePage) return;
+
+    const tracks = ['trade', 'politics', 'science'];
+    const owners = allPlayersData.metropolisOwners || {};
+
+    tracks.forEach(track => {
+        const item = document.querySelector(`[data-game-metro="${track}"]`);
+        if (!item) return;
+
+        const ownerId = owners[track];
+        const isOwned = Boolean(ownerId && allPlayersData[ownerId]);
+        const ownerNameEl = item.querySelector('.c2-game-metro-owner');
+
+        item.classList.toggle('is-owned', isOwned);
+
+        if (isOwned) {
+            const player = allPlayersData[ownerId];
+            const name = shortPlayerName(player.playerName || ownerId);
+            ownerNameEl.textContent = name;
+            ownerNameEl.style.color = window.CATAN_PLAYER_COLORS?.[ownerId] || PLAYER_COLORS[ownerId] || 'inherit';
+        } else {
+            ownerNameEl.textContent = 'Unowned';
+            ownerNameEl.style.color = 'inherit';
+        }
+    });
+}
+ */
+
+/**
+ * Toggles top-left between Shuffle tools (Setup/Reset) and Metropolis markers (Play),
+ * and sets the owner's name and color when a metropolis is awarded.
+ */
+function updateGamePhaseAndMetropolisUI() {
+    if (!isGamePage) return;
+
+    const gameStarted = allPlayersData._gameStarted === true;
+    const builderTools = document.getElementById('gameBoardBuilderTools');
+    const metroContainer = document.getElementById('gameMetropolisMarkers');
+
+    // Rule 2 & 3: Show builder buttons if not started/setup; show metropolis when game started
+    if (builderTools) builderTools.style.display = gameStarted ? 'none' : 'flex';
+    if (metroContainer) metroContainer.style.display = gameStarted ? 'flex' : 'none';
+
+    if (!gameStarted) return;
+
+    // Rule 4 & 5: Render ownership on the 3 metropolis icons
+    const tracks = ['trade', 'politics', 'science'];
+    const owners = allPlayersData.metropolisOwners || {};
+
+    tracks.forEach(track => {
+        const item = document.querySelector(`[data-game-metro="${track}"]`);
+        if (!item) return;
+
+        const ownerId = owners[track];
+        const isOwned = Boolean(ownerId && allPlayersData[ownerId]);
+        const ownerNameEl = item.querySelector('.c2-game-metro-owner');
+        if (!ownerNameEl) return;
+
+        item.classList.toggle('is-owned', isOwned);
+
+        if (isOwned) {
+            // Rule 4: Show player name above icon in their player color
+            const player = allPlayersData[ownerId];
+            const name = shortPlayerName(player.playerName || ownerId);
+            ownerNameEl.textContent = name;
+            ownerNameEl.style.color = window.CATAN_PLAYER_COLORS?.[ownerId] || PLAYER_COLORS[ownerId] || '';
+        } else {
+            // Rule 5: No name shown, just clean greyed-out icon
+            ownerNameEl.textContent = '';
+            ownerNameEl.style.color = '';
+        }
+    });
+}
+
+
 
 socket.on('catan2_update', refreshCatanState);
 socket.on('connect', refreshCatanState);
