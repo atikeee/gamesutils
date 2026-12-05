@@ -52,6 +52,28 @@ body {
 .playlist-select:focus { border-color: #00c853; }
 .playlist-select option { background-color: #1e1e1e; color: #fff; }
 
+.media-search {
+    display: flex;
+    gap: 4px;
+    flex: 0 1 210px;
+    min-width: 120px;
+    max-width: 100%;
+}
+.media-search input {
+    width: 100%;
+    min-width: 0;
+    height: 34px;
+    box-sizing: border-box;
+    padding: 0 8px;
+    background: #1e1e1e;
+    color: #f1f1f1;
+    border: 1px solid #333;
+    border-radius: 4px;
+    font: inherit;
+    font-size: 0.85rem;
+}
+.media-search input:focus-visible { outline: 2px solid #00c853; }
+
 .icon-btn {
     width: 34px;
     height: 34px;

@@ -399,7 +399,7 @@ function filterByTag(tag) {
 }
 
 function applyTagFilters(resetPage = true) {
-    const search = (trackSearch?.value || '').trim().toLocaleLowerCase();
+    const search = (trackSearch?.value || '').trim().toLowerCase();
     const category = document.getElementById('categorySelect').value;
     filteredTracks = allTracks.filter(track => {
         const tags = splitTags(track.tag_list);
@@ -409,8 +409,8 @@ function applyTagFilters(resetPage = true) {
             && (!document.getElementById('artistSelect').value || track.artist === document.getElementById('artistSelect').value)
         );
         return matchesScope && [...selectedTagFilters].every(tag => tags.includes(tag))
-            && (!search || ['title', 'artist', 'album', 'playlist', 'category', 'tag_list']
-                .some(field => String(track[field] || '').toLocaleLowerCase().includes(search)));
+            && (!search || ['title', 'artist', 'tag_list']
+                .some(field => String(track[field] || '').toLowerCase().includes(search)));
     });
     currentTrackIndex = currentTrack ? filteredTracks.indexOf(currentTrack) : -1;
     if (resetPage) queuePage = 1;

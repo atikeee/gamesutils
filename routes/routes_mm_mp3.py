@@ -3,7 +3,7 @@ import mimetypes
 import sqlite3
 from pathlib import Path
 from flask import Blueprint, render_template, request, jsonify, send_file, url_for
-from routes.media_chapters import normalize_chapter_timestamps
+from routes.media_manager import normalize_chapter_timestamps, normalize_media_label, normalize_media_tags
 from routes.mm_config import mm_path
 
 bp_mm_mp3 = Blueprint("mm_mp3", __name__)
@@ -92,8 +92,10 @@ def mp3_player(tv_mode=False):
     elif selected_category:
         conditions += " AND category = ?"
         params.append(selected_category)
-    cursor.execute(f"SELECT DISTINCT artist FROM tracks WHERE {conditions} AND artist IS NOT NULL AND artist != '' ORDER BY artist;", params)
+    cursor.execute(f"SELECT DISTINCT artist FROM tracks WHERE {conditions} AND artist IS NOT NULL AND artist != '' ORDER BY artist COLLATE NOCASE, artist;", params)
     all_artists = [row['artist'] for row in cursor.fetchall()]
+    if selected_artist not in all_artists:
+        selected_artist = None
     if selected_artist:
         conditions += " AND artist = ?"
         params.append(selected_artist)
@@ -223,7 +225,7 @@ def toggle_track_fav(track_id):
         tags = [tag for tag in tags if tag.casefold() != 'fav']
         if not liked:
             tags.append('fav')
-        tag_list = ', '.join(tags)
+        tag_list = ','.join(normalize_media_tags(tags))
         conn.execute("UPDATE tracks SET tag_list = ? WHERE id = ?", (tag_list, track_id))
         conn.commit()
         return jsonify({"success": True, "fav": not liked, "tag_list": tag_list})
@@ -244,6 +246,11 @@ def update_track_metadata(track_id):
         if not isinstance(data[field], str):
             return jsonify({"success": False, "error": f"{field} must be text"}), 400
         updates[field] = data[field].strip()
+    for field in ('playlist', 'category'):
+        if field in updates:
+            updates[field] = normalize_media_label(updates[field])
+    if 'tag_list' in updates:
+        updates['tag_list'] = ','.join(normalize_media_tags(updates['tag_list']))
     if 'playlist' in updates and not updates['playlist']:
         return jsonify({"success": False, "error": "Playlist cannot be empty"}), 400
     if 'chapter' in updates:
@@ -353,7 +360,7 @@ def save_batch():
 
     for idx, r in enumerate(records, start=1):
         path = str(r.get("path", "")).strip()
-        playlist = str(r.get("playlist", "")).strip()
+        playlist = normalize_media_label(r.get("playlist", ""))
 
         if not path:
             continue
@@ -376,9 +383,9 @@ def save_batch():
             str(r.get("title", "")).strip(),
             str(r.get("artist", "")).strip(),
             str(r.get("album", "")).strip(),
-            str(r.get("category", "")).strip() or None,
+            normalize_media_label(r.get("category", "")) or None,
             playlist,
-            str(r.get("tag_list", "")).strip(),
+            ','.join(normalize_media_tags(str(r.get("tag_list", "")))),
         ))
         saved_count += 1
 

@@ -5,8 +5,7 @@ import shutil
 import urllib.parse
 from pathlib import Path
 from flask import Blueprint, current_app, jsonify, render_template, request, session
-from routes.media_chapters import normalize_chapter_timestamps
-from routes.media_downloads import download_folder, start_batch_download
+from routes.media_manager import normalize_chapter_timestamps, download_folder, start_batch_download
 from routes.mm_config import load_mm_config, mm_db_path, mm_path
 from routes.routes_mm import _register_media_download, extract_video_id, get_db_connection, get_vdo_roots, init_db
 

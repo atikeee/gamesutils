@@ -16,7 +16,8 @@ from triage_email_rewrite import dprint, rewrite_email
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-PROJECT_ROOT = SCRIPT_DIR.parent
+#PROJECT_ROOT = SCRIPT_DIR.parent
+PROJECT_ROOT = Path(r'C:\Users\rahmanma\OneDrive - Intel Corporation\Documents\1_docs\github\gamesutils_atikeee_git_sync')
 OUTPUT_JSON = PROJECT_ROOT / "data" / "triage_email_data.json"
 HTML_DIR = PROJECT_ROOT / "templates" / "triagemails"
 DEFAULT_FOLDER = "My Folders/_compute"

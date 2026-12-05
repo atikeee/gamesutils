@@ -18,9 +18,9 @@ from google_auth_oauthlib.flow import Flow
 from google.oauth2.credentials import Credentials
 from flask import Blueprint, url_for, render_template, request, redirect, jsonify, current_app, send_file, Response, session
 from itsdangerous import URLSafeTimedSerializer, BadSignature
-from routes.media_chapters import normalize_chapter_timestamps
+from routes.media_manager import normalize_chapter_timestamps, normalize_media_label, normalize_media_tags
 from routes.mm_config import load_mm_config, mm_db_path, mm_path, save_tv_ip
-from routes.media_downloads import download_folder, download_status, start_download
+from routes.media_manager import download_folder, download_status, start_download
 
 os.environ['OAUTHLIB_INSECURE_TRANSPORT'] = '1'
 routes_mm = Blueprint('routes_mm', __name__)
@@ -1565,6 +1565,7 @@ def _render_media_library(media_source, local_kind=None):
     init_db(db_path)
 
     conn = get_db_connection(db_path)
+    conn.create_function('CASEFOLD', 1, lambda value: str(value or '').casefold())
     cursor = conn.cursor()
 
     # 1. Fetch all unique playlists
@@ -1594,6 +1595,17 @@ def _render_media_library(media_source, local_kind=None):
 
     raw_tags = request.args.get('tags', '')
     selected_tags = [t.strip() for t in raw_tags.split(',') if t.strip()]
+    search = request.args.get('search', '').strip()
+    search_sql = """ AND (
+        INSTR(CASEFOLD(v.title), ?) > 0
+        OR INSTR(CASEFOLD(v.artist), ?) > 0
+        OR EXISTS (
+            SELECT 1 FROM video_tags search_vt
+            JOIN tags search_t ON search_t.id = search_vt.tag_id
+            WHERE search_vt.video_id = v.id AND INSTR(CASEFOLD(search_t.name), ?) > 0
+        )
+    )""" if search else ""
+    search_args = [search.casefold()] * 3 if search else []
 
     # Category: optional; empty means no category filtering
     cursor.execute("""
@@ -1636,12 +1648,12 @@ def _render_media_library(media_source, local_kind=None):
                 FROM videos v
                 JOIN video_tags vt ON v.id = vt.video_id
                 JOIN tags t ON vt.tag_id = t.id
-                WHERE v.playlist = ?{cat_sql} AND t.name IN ({placeholders})
+                WHERE v.playlist = ?{cat_sql} AND t.name IN ({placeholders}){search_sql}
                 GROUP BY v.id
                 HAVING COUNT(DISTINCT t.id) = ?
             )
         """
-        cursor.execute(count_sql, [selected_playlist] + cat_args + selected_tags + [len(selected_tags)])
+        cursor.execute(count_sql, [selected_playlist] + cat_args + selected_tags + search_args + [len(selected_tags)])
         total_videos = cursor.fetchone()[0]
 
         select_sql = f"""
@@ -1653,16 +1665,16 @@ def _render_media_library(media_source, local_kind=None):
             FROM videos v
             JOIN video_tags vt ON v.id = vt.video_id
             JOIN tags t ON vt.tag_id = t.id
-            WHERE v.playlist = ?{cat_sql} AND t.name IN ({placeholders})
+            WHERE v.playlist = ?{cat_sql} AND t.name IN ({placeholders}){search_sql}
             GROUP BY v.id
             HAVING COUNT(DISTINCT t.id) = ?
             ORDER BY v.id DESC
             LIMIT ? OFFSET ?
         """
-        cursor.execute(select_sql, [selected_playlist, selected_playlist] + cat_args + selected_tags + [len(selected_tags), per_page, offset])
+        cursor.execute(select_sql, [selected_playlist, selected_playlist] + cat_args + selected_tags + search_args + [len(selected_tags), per_page, offset])
         videos = [dict(r) for r in cursor.fetchall()]
     else:
-        cursor.execute(f"SELECT COUNT(*) FROM videos v WHERE v.playlist = ?{cat_sql}", [selected_playlist] + cat_args)
+        cursor.execute(f"SELECT COUNT(*) FROM videos v WHERE v.playlist = ?{cat_sql}{search_sql}", [selected_playlist] + cat_args + search_args)
         total_videos = cursor.fetchone()[0]
 
         select_sql = f"""
@@ -1672,11 +1684,11 @@ def _render_media_library(media_source, local_kind=None):
                     JOIN video_tags vt ON t.id = vt.tag_id 
                     WHERE vt.video_id = v.id AND LOWER(t.name) != LOWER(?)) AS tag_list
             FROM videos v
-            WHERE v.playlist = ?{cat_sql}
+            WHERE v.playlist = ?{cat_sql}{search_sql}
             ORDER BY v.id DESC
             LIMIT ? OFFSET ?
         """
-        cursor.execute(select_sql, [selected_playlist, selected_playlist] + cat_args + [per_page, offset])
+        cursor.execute(select_sql, [selected_playlist, selected_playlist] + cat_args + search_args + [per_page, offset])
         videos = [dict(r) for r in cursor.fetchall()]
 
     conn.close()
@@ -1694,6 +1706,7 @@ def _render_media_library(media_source, local_kind=None):
                            all_categories=all_categories,
                            all_tags=all_tags,
                            selected_tags=selected_tags,
+                           search=search,
                            page=page,
                            total_pages=total_pages,
                            total_videos=total_videos,
@@ -1705,6 +1718,10 @@ def _render_media_library(media_source, local_kind=None):
                            route_endpoint=f'routes_mm.mm_{local_kind}' if local_kind else 'routes_mm.mm_youtube')
 
 def _register_media_download(record, kind, path, info, db_path=None):
+    record = dict(record)
+    record['playlist'] = normalize_media_label(record.get('playlist'))
+    record['category'] = normalize_media_label(record.get('category')) or None
+    record['tag_list'] = ','.join(normalize_media_tags(record.get('tag_list') or ''))
     duration = int(record.get('duration') or info.get('duration') or 0)
     chapter = normalize_chapter_timestamps(record.get('chapter') or '')
     if kind == 'audio':
