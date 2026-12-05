@@ -10,10 +10,10 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/catan_styles.css') }}">
     <style>
-        body.catan2-game-page { height: 100dvh; min-height: 0; overflow: hidden; }
+        body.catan2-game-page { --c2-map-aspect: 1; height: 100dvh; min-height: 0; overflow: hidden; }
         .catan2-game-page .main-container {
             display: grid;
-            grid-template-columns: minmax(0, 62fr) minmax(0, 23fr) minmax(0, 15fr);
+            grid-template-columns: minmax(0, calc((100dvh - 24px) * var(--c2-map-aspect))) minmax(0, 23fr) minmax(0, 15fr);
             height: 100%;
             min-height: 0;
             padding: 0;
@@ -40,8 +40,7 @@
         .catan2-game-page #assignpoint td { box-sizing: border-box; height: 40px; padding: 6px 2px; font-size: 0.9rem; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
         .catan2-game-page .c2-game-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
         .catan2-game-page .c2-game-heading h1 { min-width: 0; margin: 0; }
-        .catan2-game-page .dice-roll-section { flex: 0 0 auto; width: min(100%, 210px); }
-        .c2-dice-player { flex: 0 0 auto; font-size: 0.85rem; white-space: nowrap; }
+        .catan2-game-page .dice-roll-section { flex: 0 1 auto; min-width: 0; width: max-content; }
         .catan2-game-page #diceroll { width: 100%; min-height: 62px; }
         .catan2-game-page #diceroll .dice-result { min-height: 52px; gap: 8px; }
         .catan2-game-page #diceroll .dice-face,
@@ -214,20 +213,20 @@
         .catan-game-page #assignpoint tr.c2-score-leader td:first-child { box-shadow: inset 4px 0 #c49c26; }
         .catan-game-page #assignpoint tr[hidden], .c2-vp-choice[hidden] { display: none; }
         .catan2-game-page .canvas-wrapper.map-zoom-viewport { position: relative; }
-        .catan2-game-page .game-map { width: min(100%, 950px, calc((100svh - 96px) * 1.2)); }
+        .catan2-game-page .game-map { width: min(100%, 950px, calc((100svh - 96px) * var(--c2-map-aspect))); }
 		 @media (min-width: 769px) {
             .catan2-game-page .game-map { height: auto; max-width: 100% !important; }
             .catan2-game-page .game-map .canvas-wrapper.map-zoom-viewport {
                 position: relative;
                 height: auto;
-                aspect-ratio: 1.2 / 1;
+                aspect-ratio: var(--c2-map-aspect);
             }
             .catan2-game-page .game-map #catanBoard {
                 position: static;
                 display: block;
                 width: 100%;
                 height: auto;
-                aspect-ratio: 1.2 / 1;
+                aspect-ratio: var(--c2-map-aspect);
             }
         }
         @media (min-width: 901px) {
@@ -279,7 +278,7 @@
             .catan2-game-page #assignpoint table { height: auto; }
             .catan2-game-page .middle-column { overflow-x: hidden; overflow-y: auto; }
             .catan2-game-page .game-map {
-                width: min(100%, calc((100dvh - 24px) * 1.2));
+                width: min(100%, calc((100dvh - 24px) * var(--c2-map-aspect)));
                 max-width: none !important;
                 margin: auto;
             }
@@ -289,7 +288,7 @@
             .catan2-game-page .c2-barbarian-track-section h2 { font-size: 0.8rem; }
             .catan2-game-page .c2-barbarian-track { width: min(100%, 250px, 26vh); }
             .catan2-game-page .c2-dice-roll-slot { display: flex; justify-content: center; flex: 0 0 auto; width: 100%; }
-            .catan2-game-page .dice-roll-section { width: min(100%, 250px); }
+            .catan2-game-page .dice-roll-section { width: max-content; }
             .catan2-game-page #diceroll { min-height: 44px; }
             .catan2-game-page #diceroll .dice-result { min-height: 40px; gap: 5px; }
             .catan2-game-page #diceroll .dice-face,
@@ -413,7 +412,7 @@
                 position: relative;
                 width: 100%;
                 height: 0;
-                padding-bottom: 83.333333%;
+                padding-bottom: calc(100% / var(--c2-map-aspect));
                 aspect-ratio: auto;
             }
             .catan2-game-page .game-map #catanBoard {
@@ -861,6 +860,6 @@
     <script>window.CATAN_PLAYER_COLORS = {{ player_colors|tojson }};</script>
 
     <script src="{{ url_for('static', filename='js/catan_drawing_utils.js', v='5') }}"></script>
-    <script src="{{ url_for('static', filename='js/catan2_game_logic.js', v='32') }}"></script>
+    <script src="{{ url_for('static', filename='js/catan2_game_logic.js', v='35') }}"></script>
 </body>
 </html>

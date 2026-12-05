@@ -858,7 +858,7 @@ def execute_hand_transaction_db(action, player_id, cards=None, target_id=None, r
         globals_row = conn.execute("SELECT globals_json FROM game_globals WHERE id = 1").fetchone()
         globals_data = json.loads(globals_row["globals_json"]) if globals_row else default_globals_dict()
 
-        if globals_data.get("_turnPhase") == "setup":
+        if globals_data.get("_turnPhase") == "setup" and action not in ("drop", "give"):
             return False, "Finish setup before performing card transactions.", {}
 
         p_row = conn.execute("SELECT * FROM players WHERE player_id = ?", (player_id,)).fetchone()
@@ -886,6 +886,14 @@ def execute_hand_transaction_db(action, player_id, cards=None, target_id=None, r
             result_info["count"] = len(valid_cards)
 
         elif action in ("drop", "give"):
+            if not isinstance(cards, list) or not cards or any(
+                not isinstance(card, str) or card not in
+                ("wood", "brick", "rock", "sheep", "hay", "paper", "cloth", "coin")
+                for card in cards
+            ):
+                return False, "Select valid resource or commodity cards.", {}
+            if Counter(cards) - Counter(player_hand):
+                return False, "Selected cards are no longer in your hand. Refresh and select again.", {}
             if action == "give":
                 if target_id not in {f"player{i}" for i in range(1, 5)} or target_id == player_id:
                     return False, "Invalid recipient player.", {}
@@ -898,16 +906,11 @@ def execute_hand_transaction_db(action, player_id, cards=None, target_id=None, r
                 target_hand = None
                 target_name = None
 
-            moved = []
-            for c in cards:
-                if c in player_hand:
-                    player_hand.remove(c)
-                    moved.append(c)
-                    if target_hand is not None:
-                        target_hand.append(c)
-
-            if not moved:
-                return False, "Selected cards are no longer in your hand.", {}
+            moved = list(cards)
+            for card in moved:
+                player_hand.remove(card)
+                if target_hand is not None:
+                    target_hand.append(card)
 
             conn.execute(
                 "UPDATE players SET hand_json = ? WHERE player_id = ?",
@@ -935,6 +938,16 @@ def execute_hand_transaction_db(action, player_id, cards=None, target_id=None, r
             result_info["count"] = len(moved)
             result_info["target_id"] = target_id
             result_info["target_name"] = target_name
+            expected_hands = {player_id: player_hand}
+            if action == "give":
+                expected_hands[target_id] = target_hand
+            for affected_id, expected_hand in expected_hands.items():
+                stored = conn.execute(
+                    "SELECT hand_json FROM players WHERE player_id = ?", (affected_id,)
+                ).fetchone()
+                if not stored or json.loads(stored["hand_json"]) != expected_hand:
+                    raise RuntimeError("Card transaction verification failed; changes rolled back.")
+            result_info["verified"] = True
 
         elif action == "steal":
             if target_id not in {f"player{i}" for i in range(1, 5)} or target_id == player_id:

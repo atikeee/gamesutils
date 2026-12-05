@@ -687,6 +687,7 @@ function setupControls() {
     const playlistContainer = document.getElementById('playlistList');
     if (playlistContainer) {
         playlistContainer.addEventListener('click', (e) => {
+            if (e.target.closest('.item-action-btn')) return;
             const clickedCard = e.target.closest('.playlist-item');
             if (!clickedCard) return;
             e.preventDefault();
@@ -735,8 +736,6 @@ function setupControls() {
 
 // Global Event Listeners & Modals on DOMContentLoaded
 document.addEventListener('DOMContentLoaded', () => {
-    // 1. Immediately bind all controls
-    setupControls();
     const bgThumb = document.getElementById('audioBgThumb');
     if (bgThumb?.dataset.thumb) bgThumb.style.backgroundImage = `url('${bgThumb.dataset.thumb}')`;
     // the first video is shown without loadTrackByIndex, so load its chapters here
@@ -779,6 +778,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 url.searchParams.set('playlist', selected);
             }
             url.searchParams.delete('category');
+            url.searchParams.delete('artist');
             url.searchParams.delete('tags');
             url.searchParams.set('page', '1');
             window.location.href = url.toString();
@@ -791,9 +791,88 @@ document.addEventListener('DOMContentLoaded', () => {
             const url = new URL(window.location.href);
             if (e.target.value) url.searchParams.set('category', e.target.value);
             else url.searchParams.delete('category');
+            url.searchParams.delete('artist');
             url.searchParams.delete('tags');
             url.searchParams.set('page', '1');
             window.location.href = url.toString();
+        });
+    }
+
+    const artistSelect = document.getElementById('artistFilterSelect');
+    if (artistSelect) {
+        artistSelect.addEventListener('change', (e) => {
+            const url = new URL(window.location.href);
+            if (e.target.value) url.searchParams.set('artist', e.target.value);
+            else url.searchParams.delete('artist');
+            url.searchParams.delete('tags');
+            url.searchParams.set('page', '1');
+            window.location.href = url.toString();
+        });
+    }
+
+    const playlistContainer = document.getElementById('playlistList');
+    if (playlistContainer) {
+        playlistContainer.addEventListener('click', async (event) => {
+            const actionButton = event.target.closest('.item-action-btn');
+            if (!actionButton) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const card = actionButton.closest('.playlist-item');
+            if (!card) return;
+            const action = actionButton.dataset.itemAction;
+
+            const container = document.getElementById('appContainer');
+            const apiBase = container?.dataset.apiBase;
+            const itemId = card.dataset.id;
+            if (!apiBase || !itemId) return;
+            actionButton.disabled = true;
+            try {
+                const endpoint = action === 'favorite'
+                    ? `${apiBase}/${itemId}/fav`
+                    : `${apiBase}/${itemId}/playlist`;
+                const response = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(action === 'trash' ? { playlist: 'trash' } : {})
+                });
+                const result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.error || 'Could not update this item.');
+                if (action === 'favorite') {
+                    actionButton.setAttribute('aria-pressed', String(result.fav));
+                    actionButton.setAttribute('aria-label', `${result.fav ? 'Unlike' : 'Like'} ${card.dataset.title || 'item'}`);
+                    actionButton.title = result.fav ? 'Unlike' : 'Like';
+                    const icon = actionButton.querySelector('.item-action-icon');
+                    if (icon) icon.textContent = result.fav ? '\u2665' : '\u2661';
+                    card.dataset.fav = String(result.fav);
+                    let tagList = card.querySelector('.item-tags');
+                    const favTag = tagList?.querySelector('[data-tag="fav"]');
+                    if (result.fav && !favTag) {
+                        if (!tagList) {
+                            tagList = document.createElement('div');
+                            tagList.className = 'item-tags';
+                            card.querySelector('.item-info')?.append(tagList);
+                        }
+                        const tag = document.createElement('span');
+                        tag.className = 'mini-tag';
+                        tag.dataset.tag = 'fav';
+                        tag.textContent = 'fav';
+                        tagList.append(tag);
+                    } else if (!result.fav) {
+                        favTag?.remove();
+                        if (tagList && !tagList.children.length) tagList.remove();
+                    }
+                    const itemTags = (card.dataset.tags || '').split(',').map(tag => tag.trim()).filter(Boolean);
+                    card.dataset.tags = result.fav
+                        ? [...new Set([...itemTags, 'fav'])].join(',')
+                        : itemTags.filter(tag => tag.toLowerCase() !== 'fav').join(',');
+                } else {
+                    window.location.reload();
+                }
+            } catch (error) {
+                window.alert(error.message || 'Could not update this item.');
+            } finally {
+                actionButton.disabled = false;
+            }
         });
     }
 
@@ -894,7 +973,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    window.lucide?.createIcons({ attrs: { width: 18, height: 18 } });
+    try {
+        window.lucide?.createIcons({ attrs: { width: 18, height: 18 } });
+    } catch (error) {
+        console.warn('[Icons] Could not render Lucide icons:', error);
+    }
     const openDownloadButton = document.getElementById('openDownloadBtn');
     if (openDownloadButton) {
         const dialog = document.getElementById('downloadDialog');
@@ -1024,5 +1107,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 cancelAddBtn.disabled = false;
             }
         });
+    }
+
+    try {
+        setupControls();
+    } catch (error) {
+        console.error('[Player] Could not initialize playback controls:', error);
     }
 });

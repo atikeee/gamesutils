@@ -44,6 +44,7 @@
         const databaseButton = document.getElementById('databaseButton');
         const playlistSelect = document.getElementById('playlistSelect');
         const categorySelect = document.getElementById('categorySelect');
+        const artistSelect = document.getElementById('artistSelect');
         const searchInput = document.getElementById('mediaSearch');
         const tagFilters = document.getElementById('tagFilters');
         const mediaList = document.getElementById('mediaList');
@@ -99,7 +100,7 @@
             }
             socket.emit('media_control', {
                 action, ...data, x_token: mediaAccessToken,
-                ...(action === 'load' ? { queue: { playlist: playlistSelect.value, category: categorySelect.value, tags: [...selectedTags] } } : {})
+                ...(action === 'load' ? { queue: { playlist: playlistSelect.value, category: categorySelect.value, artist: artistSelect.value, tags: [...selectedTags] } } : {})
             });
         };
         let progressAt = 0;
@@ -262,7 +263,7 @@
             if (!viewReady) return;
             const database = selectedDatabase;
             const view = {
-                playlist: playlistSelect.value, category: categorySelect.value, tags: [...selectedTags],
+                playlist: playlistSelect.value, category: categorySelect.value, artist: artistSelect.value, tags: [...selectedTags],
                 search: searchInput.value.trim().slice(0, 200), page, media_id: lastMediaIds[database] ?? null
             };
             window.clearTimeout(viewTimers[database]);
@@ -279,7 +280,7 @@
                 const result = await response.json();
                 const view = response.ok && result.success ? result.view : null;
                 if (!view) return;
-                pendingView = { playlist: view.playlist, category: view.category };
+                pendingView = { playlist: view.playlist, category: view.category, artist: view.artist || '' };
                 searchInput.value = view.search || '';
                 selectedTags = new Set(view.tags || []);
                 page = view.page || 1;
@@ -328,8 +329,10 @@
             pendingView = null;
             const playlist = view ? view.playlist : playlistSelect.value;
             const category = view ? view.category : categorySelect.value;
+            const artist = view ? view.artist : artistSelect.value;
             if (playlist) params.set('playlist', playlist);
             if (category) params.set('category', category);
+            if (artist) params.set('artist', artist);
             if (searchInput.value.trim()) params.set('search', searchInput.value.trim());
             if (selectedTags.size) params.set('tags', [...selectedTags].join(','));
             if (focusMediaId) params.set('focus_id', String(focusMediaId));
@@ -350,6 +353,9 @@
                 );
                 categorySelect.value = result.category === uncategorizedCategory && !result.uncategorized_count
                     ? '' : result.category;
+                artistSelect.replaceChildren(new Option('All artists', ''),
+                    ...result.artists.map(artist => new Option(artist, artist)));
+                artistSelect.value = result.artist || '';
                 selectedTags = new Set(result.selected_tags || []);
                 page = result.page;
                 pages = result.pages;
@@ -493,8 +499,33 @@
                         fav.disabled = false;
                     }
                 });
-                row.append(main, fav);
+                const trash = document.createElement('button');
+                trash.type = 'button';
+                trash.className = 'fav-btn row-trash-btn';
+                trash.title = 'Move to trash';
+                trash.setAttribute('aria-label', `Move ${item.title || item.video_id} to trash`);
+                trash.innerHTML = '<i data-lucide="trash-2" aria-hidden="true">&#128465;</i>';
+                trash.addEventListener('click', async () => {
+                    trash.disabled = true;
+                    try {
+                        const apiBase = selectedDatabase === 'youtube' ? '/mm/api/video' : `/mm/api/${selectedDatabase}`;
+                        const response = await fetch(`${apiBase}/${item.id}/playlist`, {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ playlist: 'trash' })
+                        });
+                        const result = await readJson(response);
+                        if (!response.ok || !result.success) throw new Error(result.error || 'Could not move item to trash.');
+                        remoteMessage.textContent = 'Moved to trash.';
+                        loadLibrary();
+                    } catch (error) {
+                        remoteMessage.textContent = error.message || 'Could not move item to trash.';
+                    } finally {
+                        trash.disabled = false;
+                    }
+                });
+                row.append(main, fav, trash);
                 mediaList.append(row);
+                window.lucide?.createIcons({ nodes: [row] });
             });
         }
 
@@ -572,8 +603,9 @@
             await restoreView();
             loadLibrary();
         });
-        playlistSelect.addEventListener('change', () => { selectedTags.clear(); page = 1; loadLibrary(); });
-        categorySelect.addEventListener('change', () => { selectedTags.clear(); page = 1; loadLibrary(); });
+        playlistSelect.addEventListener('change', () => { artistSelect.value = ''; selectedTags.clear(); page = 1; loadLibrary(); });
+        categorySelect.addEventListener('change', () => { artistSelect.value = ''; selectedTags.clear(); page = 1; loadLibrary(); });
+        artistSelect.addEventListener('change', () => { selectedTags.clear(); page = 1; loadLibrary(); });
 
         const addMediaDialog = document.getElementById('addMediaDialog');
         const addMediaForm = document.getElementById('addMediaForm');
@@ -658,7 +690,6 @@
 
         trashMediaButton.addEventListener('click', async () => {
             if (!state?.media_id || state.database_name !== selectedDatabase) return;
-            if (!window.confirm(`Move "${state.title || 'this track'}" to trash?`)) return;
 
             const target = { database: state.database_name, id: state.media_id };
             trashMediaButton.disabled = true;

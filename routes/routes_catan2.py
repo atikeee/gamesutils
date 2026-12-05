@@ -1138,13 +1138,20 @@ def configure_routes_catan2(app, socketio):
         # 💡 If this is a Spy card steal, set record_undo=False to block Undo!
         is_spy_steal = (action == 'steal' and payload.get('is_spy') is True)
 
-        success, msg, info = execute_hand_transaction_db(
-            action=action,
-            player_id=player_id,
-            cards=cards,
-            target_id=target_id,
-            record_undo=not is_spy_steal
-        )
+        try:
+            success, msg, info = execute_hand_transaction_db(
+                action=action,
+                player_id=player_id,
+                cards=cards,
+                target_id=target_id,
+                record_undo=not is_spy_steal
+            )
+        except Exception:
+            app.logger.exception("Catan 2 hand transaction failed for %s", player_id)
+            return jsonify({
+                'status': 'error',
+                'message': 'Card transaction failed; database changes were rolled back.'
+            }), 500
 
         if not success:
             return jsonify({'status': 'error', 'message': msg}), 409

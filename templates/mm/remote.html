@@ -54,12 +54,15 @@
         .transport-seek input[type="range"] { flex: 1; width: 100%; height: 20px; min-width: 0; padding: 0; accent-color: #176b5b; }
         .transport .transport-time { min-width: 88px; color: #52615a; font-size: .8rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
         .library { display: grid; gap: 6px; }
-        .media-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; min-height: 54px; border-bottom: 1px solid #d5ddda; background: #fff; }
+        .media-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; min-height: 54px; border-bottom: 1px solid #d5ddda; background: #fff; }
         .media-main { display: block; width: 100%; min-height: 54px; padding: 9px 10px; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
         .media-main:hover:not(:disabled), .media-main:focus-visible { background: #eff5f1; outline: 2px solid #176b5b; outline-offset: -2px; }
         .fav-btn { width: 44px; height: 44px; min-height: 44px; margin-right: 4px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #8a9590; font-size: 1.35rem; line-height: 1; }
         .fav-btn:hover:not(:disabled) { background: #fde8ec; color: #d6336c; }
         .fav-btn[aria-pressed="true"] { color: #d6336c; }
+        .row-trash-btn { color: #65736c; }
+        .row-trash-btn:hover:not(:disabled) { background: #fce8e6; color: #b3261e; }
+        .media-item .fav-btn svg, .media-item .row-trash-btn svg { width: 20px; height: 20px; }
         .media-item.playing { background: #dceee2; box-shadow: inset 4px 0 #176b5b; }
         .media-title { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
         .media-tags { margin-left: 6px; color: #7b6433; font-size: .8rem; font-weight: 400; }
@@ -118,7 +121,8 @@
             </div>
             <div class="bar-row">
                 <select id="categorySelect" aria-label="Category"></select>
-                <input id="mediaSearch" type="search" autocomplete="off" placeholder="Search title or artist" aria-label="Search">
+                <select id="artistSelect" aria-label="Artist"></select>
+                <input id="mediaSearch" type="search" autocomplete="off" placeholder="Search title, artist, or tags" aria-label="Search">
             </div>
         </header>
         <section id="tagFilters" class="tag-filters" aria-label="Filter by tags"></section>
@@ -245,6 +249,6 @@
     <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
     <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script src="{{ url_for('static', filename='js/mm_common.js') }}?v=2"></script>
-    <script src="{{ url_for('static', filename='js/mm_tvremote.js') }}?v=27"></script>
+    <script src="{{ url_for('static', filename='js/mm_tvremote.js') }}?v=26"></script>
 </body>
 </html>

@@ -635,6 +635,7 @@ def _queue_context(data):
     return {
         'playlist': str(data.get('playlist') or '').strip()[:200],
         'category': str(data.get('category') or '').strip()[:200],
+        'artist': str(data.get('artist') or '').strip()[:200],
         'tags': [str(tag).strip()[:100] for tag in tags[:20] if str(tag).strip()],
         'mp3_ids': list(dict.fromkeys(value for value in data.get('mp3_ids', [])
                                     if type(value) is int and value > 0))[:10000]
@@ -648,7 +649,17 @@ UNCATEGORIZED_CATEGORY = '__uncategorized__'
 def _remote_category_matches(value, selected):
     if selected == UNCATEGORIZED_CATEGORY:
         return value is None or not value.strip()
-    return value == selected
+    return str(value or '').strip().casefold() == str(selected or '').strip().casefold()
+
+
+def _unique_media_labels(values):
+    labels = {}
+    for value in values:
+        label = str(value or '').strip()
+        key = label.casefold()
+        if key:
+            labels.setdefault(key, label)
+    return [labels[key] for key in sorted(labels)]
 
 
 def _next_queue_media_id(database, media_id, queue):
@@ -663,26 +674,33 @@ def _next_queue_media_id(database, media_id, queue):
         return None
     conn = get_db_connection(selected[1])
     conn.create_function('REMOTE_CATEGORY_MATCH', 2, _remote_category_matches)
+    conn.create_function('CASEFOLD', 1, lambda value: str(value or '').casefold())
     try:
         playlist = queue.get('playlist')
         if not playlist:
             row = conn.execute('SELECT playlist FROM videos WHERE id = ?', (media_id,)).fetchone()
             playlist = row['playlist'] if row else ''
         category = queue.get('category') or ''
+        artist = queue.get('artist') or ''
+        artist_sql = " AND CASEFOLD(TRIM(COALESCE(v.artist, ''))) = ?" if artist else ''
+        artist_args = [artist.casefold()] if artist else []
         tags = queue.get('tags') or []
         if tags:
             placeholders = ','.join('?' for _ in tags)
             rows = conn.execute(f"""
                 SELECT v.id FROM videos v JOIN video_tags vt ON vt.video_id = v.id JOIN tags t ON t.id = vt.tag_id
-                WHERE v.playlist = ? AND (? = '' OR REMOTE_CATEGORY_MATCH(v.category, ?)) AND t.name IN ({placeholders})
+                WHERE CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?
+                  AND (? = '' OR REMOTE_CATEGORY_MATCH(v.category, ?)){artist_sql} AND t.name IN ({placeholders})
                 GROUP BY v.id HAVING COUNT(DISTINCT t.id) = ?
                 ORDER BY v.title COLLATE NOCASE, v.id
-            """, [playlist, category, category] + tags + [len(tags)]).fetchall()
+            """, [playlist.casefold(), category, category] + artist_args + tags + [len(tags)]).fetchall()
         else:
             rows = conn.execute("""
-                SELECT id FROM videos WHERE playlist = ? AND (? = '' OR REMOTE_CATEGORY_MATCH(category, ?))
-                ORDER BY title COLLATE NOCASE, id
-            """, (playlist, category, category)).fetchall()
+                SELECT v.id FROM videos v
+                WHERE CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?
+                  AND (? = '' OR REMOTE_CATEGORY_MATCH(v.category, ?)){artist_sql}
+                ORDER BY v.title COLLATE NOCASE, v.id
+            """.format(artist_sql=artist_sql), [playlist.casefold(), category, category] + artist_args).fetchall()
     finally:
         conn.close()
     ids = [row['id'] for row in rows]
@@ -808,7 +826,7 @@ def mm_tv():
 
 FAV_TAG = 'fav'
 FAV_SQL = ("EXISTS (SELECT 1 FROM video_tags fvt JOIN tags ft ON ft.id = fvt.tag_id "
-           "WHERE fvt.video_id = {id} AND ft.name = '" + FAV_TAG + "')")
+           "WHERE fvt.video_id = {id} AND LOWER(ft.name) = '" + FAV_TAG + "')")
 
 
 @routes_mm.route('/mm/api/remote/library')
@@ -821,49 +839,75 @@ def api_remote_library():
     init_db(None if database == 'youtube' else db_path)
     conn = get_db_connection(db_path)
     conn.create_function('REMOTE_CATEGORY_MATCH', 2, _remote_category_matches)
-    playlists = [row['playlist'] for row in conn.execute(
-        "SELECT DISTINCT playlist FROM videos WHERE playlist IS NOT NULL AND TRIM(playlist) != '' ORDER BY playlist COLLATE NOCASE"
-    ).fetchall()]
-    playlist = request.args.get('playlist', '').strip()
-    if playlist not in playlists:
-        playlist = playlists[0] if playlists else ''
+    conn.create_function('CASEFOLD', 1, lambda value: str(value or '').casefold())
+    playlists = _unique_media_labels(row['playlist'] for row in conn.execute(
+        "SELECT DISTINCT playlist FROM videos WHERE playlist IS NOT NULL AND TRIM(playlist) != '' ORDER BY playlist COLLATE NOCASE, playlist"
+    ).fetchall())
+    requested_playlist = request.args.get('playlist', '').strip().casefold()
+    playlist = next((value for value in playlists if value.casefold() == requested_playlist), playlists[0] if playlists else '')
     category_rows = conn.execute("""
-        SELECT CASE WHEN category IS NULL OR TRIM(category) = '' THEN '' ELSE category END AS category,
-               COUNT(*) AS count
-        FROM videos WHERE playlist = ? GROUP BY 1 ORDER BY 1 COLLATE NOCASE
-    """, (playlist,)).fetchall() if playlist else []
-    categories = [row['category'] for row in category_rows if row['category']]
-    category_counts = {row['category']: row['count'] for row in category_rows if row['category']}
-    uncategorized_count = next((row['count'] for row in category_rows if not row['category']), 0)
-    playlist_count = sum(row['count'] for row in category_rows)
-    category = request.args.get('category', '').strip()
-    if category not in categories and category != UNCATEGORIZED_CATEGORY:
-        category = ''
+        SELECT category FROM videos WHERE CASEFOLD(TRIM(COALESCE(playlist, ''))) = ?
+    """, (playlist.casefold(),)).fetchall() if playlist else []
+    category_labels = {}
+    category_counts_by_key = {}
+    uncategorized_count = 0
+    for row in category_rows:
+        label = str(row['category'] or '').strip()
+        if not label:
+            uncategorized_count += 1
+            continue
+        key = label.casefold()
+        category_labels.setdefault(key, label)
+        category_counts_by_key[key] = category_counts_by_key.get(key, 0) + 1
+    categories = [category_labels[key] for key in sorted(category_labels)]
+    category_counts = {category_labels[key]: count for key, count in category_counts_by_key.items()}
+    playlist_count = len(category_rows)
+    requested_category = request.args.get('category', '').strip()
+    category = next((value for value in categories if value.casefold() == requested_category.casefold()), '')
+    if requested_category == UNCATEGORIZED_CATEGORY and uncategorized_count:
+        category = UNCATEGORIZED_CATEGORY
     tags = [dict(row) for row in conn.execute("""
         SELECT t.name, COUNT(DISTINCT vt.video_id) AS count
         FROM tags t
         JOIN video_tags vt ON vt.tag_id = t.id
         JOIN videos v ON v.id = vt.video_id
-        WHERE v.playlist = ? AND (? = '' OR REMOTE_CATEGORY_MATCH(v.category, ?)) AND LOWER(t.name) != LOWER(?)
+        WHERE CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?
+          AND (? = '' OR REMOTE_CATEGORY_MATCH(v.category, ?))
+          AND LOWER(t.name) != LOWER(?) AND LOWER(t.name) != 'fav'
         GROUP BY t.id ORDER BY count DESC, t.name COLLATE NOCASE
-    """, (playlist, category, category, playlist)).fetchall()] if playlist else []
+    """, (playlist.casefold(), category, category, playlist)).fetchall()] if playlist else []
+    artists = _unique_media_labels(row['artist'] for row in conn.execute("""
+        SELECT DISTINCT artist FROM videos
+        WHERE CASEFOLD(TRIM(COALESCE(playlist, ''))) = ?
+          AND (? = '' OR REMOTE_CATEGORY_MATCH(category, ?))
+          AND artist IS NOT NULL AND TRIM(artist) != ''
+        ORDER BY artist COLLATE NOCASE, artist
+    """, (playlist.casefold(), category, category)).fetchall()) if playlist else []
+    requested_artist = request.args.get('artist', '').strip().casefold()
+    artist = next((value for value in artists if value.casefold() == requested_artist), '')
     selected_tags = [tag.strip() for tag in request.args.get('tags', '').split(',') if tag.strip()]
     search = request.args.get('search', '').strip().casefold()
-    conn.create_function('CASEFOLD', 1, lambda value: (value or '').casefold())
-    search_clause = " AND (INSTR(CASEFOLD(COALESCE(title, '')), ?) > 0 OR INSTR(CASEFOLD(COALESCE(artist, '')), ?) > 0)" if search else ''
-    search_params = [search, search] if search else []
-    scope_params = [playlist, category, category] + search_params
+    search_clause = """ AND (INSTR(CASEFOLD(COALESCE(v.title, '')), ?) > 0
+        OR INSTR(CASEFOLD(COALESCE(v.artist, '')), ?) > 0
+        OR EXISTS (SELECT 1 FROM video_tags svt JOIN tags st ON st.id = svt.tag_id
+                   WHERE svt.video_id = v.id AND LOWER(st.name) != 'fav'
+                     AND INSTR(CASEFOLD(COALESCE(st.name, '')), ?) > 0))""" if search else ''
+    search_params = [search, search, search] if search else []
+    artist_clause = " AND CASEFOLD(TRIM(COALESCE(v.artist, ''))) = ?" if artist else ''
+    artist_params = [artist.casefold()] if artist else []
+    scope_params = [playlist.casefold(), category, category] + artist_params + search_params
     page_size = 10
     page = max(1, request.args.get('page', 1, type=int))
     if playlist and selected_tags:
         placeholders = ','.join('?' for _ in selected_tags)
-        filter_params = [playlist, category, category] + selected_tags + search_params + [len(selected_tags)]
+        filter_params = [playlist.casefold(), category, category] + artist_params + selected_tags + search_params + [len(selected_tags)]
         total_items = conn.execute(f"""
             SELECT COUNT(*) FROM (
                 SELECT v.id FROM videos v
                 JOIN video_tags vt ON vt.video_id = v.id
                 JOIN tags t ON t.id = vt.tag_id
-                WHERE v.playlist = ? AND (? = '' OR REMOTE_CATEGORY_MATCH(v.category, ?)) AND t.name IN ({placeholders}){search_clause}
+                                WHERE CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?
+                                    AND (? = '' OR REMOTE_CATEGORY_MATCH(v.category, ?)){artist_clause} AND t.name IN ({placeholders}){search_clause}
                 GROUP BY v.id HAVING COUNT(DISTINCT t.id) = ?
             )
         """, filter_params).fetchone()[0]
@@ -872,32 +916,37 @@ def api_remote_library():
         rows = conn.execute(f"""
             SELECT v.id, v.video_id, v.title, v.artist, v.duration, v.playlist, v.category, v.chapter, {FAV_SQL.format(id='v.id')} AS fav
             FROM videos v JOIN video_tags vt ON vt.video_id = v.id JOIN tags t ON t.id = vt.tag_id
-            WHERE v.playlist = ? AND (? = '' OR REMOTE_CATEGORY_MATCH(v.category, ?)) AND t.name IN ({placeholders}){search_clause}
+                        WHERE CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?
+                            AND (? = '' OR REMOTE_CATEGORY_MATCH(v.category, ?)){artist_clause} AND t.name IN ({placeholders}){search_clause}
             GROUP BY v.id HAVING COUNT(DISTINCT t.id) = ?
             ORDER BY v.title COLLATE NOCASE, v.id LIMIT ? OFFSET ?
         """, filter_params + [page_size, (page - 1) * page_size]).fetchall()
     elif playlist:
         total_items = conn.execute(f"""
-            SELECT COUNT(*) FROM videos
-            WHERE playlist = ? AND (? = '' OR REMOTE_CATEGORY_MATCH(category, ?)){search_clause}
+                        SELECT COUNT(*) FROM videos v
+                        WHERE CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?
+                            AND (? = '' OR REMOTE_CATEGORY_MATCH(v.category, ?)){artist_clause}{search_clause}
         """, scope_params).fetchone()[0]
         total_pages = max(1, (total_items + page_size - 1) // page_size)
         focus_id = request.args.get('focus_id', type=int)
         focus = conn.execute(f"""
-            SELECT title FROM videos WHERE id = ? AND playlist = ? AND (? = '' OR REMOTE_CATEGORY_MATCH(category, ?)){search_clause}
+                        SELECT v.title FROM videos v WHERE v.id = ? AND CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?
+                            AND (? = '' OR REMOTE_CATEGORY_MATCH(v.category, ?)){artist_clause}{search_clause}
         """, [focus_id] + scope_params).fetchone() if focus_id else None
         if focus:
             rank = conn.execute(f"""
-                SELECT COUNT(*) FROM videos
-                WHERE playlist = ? AND (? = '' OR REMOTE_CATEGORY_MATCH(category, ?)){search_clause}
-                  AND (title < ? COLLATE NOCASE OR (title = ? COLLATE NOCASE AND id < ?))
+                                SELECT COUNT(*) FROM videos v
+                                WHERE CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?
+                                    AND (? = '' OR REMOTE_CATEGORY_MATCH(v.category, ?)){artist_clause}{search_clause}
+                                    AND (v.title < ? COLLATE NOCASE OR (v.title = ? COLLATE NOCASE AND v.id < ?))
             """, scope_params + [focus['title'], focus['title'], focus_id]).fetchone()[0]
             page = rank // page_size + 1
         page = min(page, total_pages)
         rows = conn.execute(f"""
-            SELECT id, video_id, title, artist, duration, playlist, category, chapter, {FAV_SQL.format(id='videos.id')} AS fav
-            FROM videos WHERE playlist = ? AND (? = '' OR REMOTE_CATEGORY_MATCH(category, ?)){search_clause}
-            ORDER BY title COLLATE NOCASE, id LIMIT ? OFFSET ?
+                        SELECT v.id, v.video_id, v.title, v.artist, v.duration, v.playlist, v.category, v.chapter, {FAV_SQL.format(id='v.id')} AS fav
+                        FROM videos v WHERE CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?
+                            AND (? = '' OR REMOTE_CATEGORY_MATCH(v.category, ?)){artist_clause}{search_clause}
+                        ORDER BY v.title COLLATE NOCASE, v.id LIMIT ? OFFSET ?
         """, scope_params + [page_size, (page - 1) * page_size]).fetchall()
     else:
         total_items = 0
@@ -909,7 +958,7 @@ def api_remote_library():
         placeholders = ','.join('?' for _ in items)
         for tag in conn.execute(f"""
             SELECT vt.video_id, t.name FROM video_tags vt JOIN tags t ON t.id = vt.tag_id
-            WHERE vt.video_id IN ({placeholders}) ORDER BY t.name COLLATE NOCASE
+            WHERE vt.video_id IN ({placeholders}) AND LOWER(t.name) != 'fav' ORDER BY t.name COLLATE NOCASE
         """, list(items_by_id)).fetchall():
             items_by_id[tag['video_id']]['tags'].append(tag['name'])
     conn.close()
@@ -923,6 +972,8 @@ def api_remote_library():
         'uncategorized_count': uncategorized_count,
         'playlist_count': playlist_count,
         'category': category,
+        'artists': artists,
+        'artist': artist,
         'tags': tags,
         'selected_tags': selected_tags,
         'page': page,
@@ -955,6 +1006,9 @@ def _remote_view_connection():
             media_id INTEGER
         )
     """)
+    columns = {row['name'] for row in conn.execute('PRAGMA table_info(remote_view_state)').fetchall()}
+    if 'artist' not in columns:
+        conn.execute("ALTER TABLE remote_view_state ADD COLUMN artist TEXT NOT NULL DEFAULT ''")
     return conn
 
 
@@ -983,7 +1037,7 @@ def api_remote_view(database):
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify({'success': False, 'error': 'Invalid view state.'}), 400
-        text = {key: data.get(key, '') for key in ('playlist', 'category', 'search')}
+        text = {key: data.get(key, '') for key in ('playlist', 'category', 'artist', 'search')}
         tags = data.get('tags', [])
         page = data.get('page', 1)
         media_id = data.get('media_id')
@@ -994,12 +1048,12 @@ def api_remote_view(database):
                 or (media_id is not None and type(media_id) is not int)):
             return jsonify({'success': False, 'error': 'Invalid view state.'}), 400
         conn.execute("""
-            INSERT INTO remote_view_state (database_name, playlist, category, tags, search, page, media_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO remote_view_state (database_name, playlist, category, artist, tags, search, page, media_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(database_name) DO UPDATE SET playlist = excluded.playlist, category = excluded.category,
-                tags = excluded.tags, search = excluded.search, page = excluded.page, media_id = excluded.media_id
-        """, (database, text['playlist'].strip(), text['category'].strip(), json.dumps([tag.strip() for tag in tags if tag.strip()]),
-              text['search'].strip(), page, media_id))
+                                artist = excluded.artist, tags = excluded.tags, search = excluded.search, page = excluded.page, media_id = excluded.media_id
+                """, (database, text['playlist'].strip(), text['category'].strip(), text['artist'].strip(),
+                            json.dumps([tag.strip() for tag in tags if tag.strip()]), text['search'].strip(), page, media_id))
         conn.commit()
         return jsonify({'success': True})
     finally:
@@ -1030,6 +1084,41 @@ def api_remote_toggle_fav(database, media_id):
     finally:
         conn.close()
     return jsonify({'success': True, 'fav': not removed})
+
+
+@routes_mm.route('/mm/api/video/<int:media_id>/fav', methods=['POST'])
+@routes_mm.route('/mm/api/vdo/<int:media_id>/fav', methods=['POST'])
+@routes_mm.route('/mm/api/mov/<int:media_id>/fav', methods=['POST'])
+@routes_mm.route('/mm/api/x/<int:media_id>/fav', methods=['POST'])
+def api_library_toggle_fav(media_id):
+    db_path = _request_media_db_path()
+    init_db(db_path)
+    conn = get_db_connection(db_path)
+    try:
+        if not conn.execute('SELECT 1 FROM videos WHERE id = ?', (media_id,)).fetchone():
+            return jsonify({'success': False, 'error': 'Media item not found.'}), 404
+        fav_rows = conn.execute('SELECT id FROM tags WHERE LOWER(name) = ?', (FAV_TAG,)).fetchall()
+        if fav_rows:
+            tag_ids = [row['id'] for row in fav_rows]
+            placeholders = ','.join('?' for _ in tag_ids)
+            removed = conn.execute(
+                f'SELECT 1 FROM video_tags WHERE video_id = ? AND tag_id IN ({placeholders}) LIMIT 1',
+                [media_id] + tag_ids
+            ).fetchone()
+            if removed:
+                conn.execute(f'DELETE FROM video_tags WHERE video_id = ? AND tag_id IN ({placeholders})', [media_id] + tag_ids)
+                liked = False
+            else:
+                conn.execute('INSERT INTO video_tags (video_id, tag_id) VALUES (?, ?)', (media_id, tag_ids[0]))
+                liked = True
+        else:
+            cursor = conn.execute('INSERT INTO tags (name) VALUES (?)', (FAV_TAG,))
+            conn.execute('INSERT INTO video_tags (video_id, tag_id) VALUES (?, ?)', (media_id, cursor.lastrowid))
+            liked = True
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify({'success': True, 'fav': liked})
 
 
 @routes_mm.route('/mm/api/remote/chapter', methods=['POST'])
@@ -1566,6 +1655,7 @@ def _render_media_library(media_source, local_kind=None):
 
     conn = get_db_connection(db_path)
     conn.create_function('CASEFOLD', 1, lambda value: str(value or '').casefold())
+    conn.create_function('REMOTE_CATEGORY_MATCH', 2, _remote_category_matches)
     cursor = conn.cursor()
 
     # 1. Fetch all unique playlists
@@ -1575,17 +1665,15 @@ def _render_media_library(media_source, local_kind=None):
         WHERE playlist IS NOT NULL AND TRIM(playlist) != '' 
         ORDER BY playlist ASC
     """)
-    all_playlists = [row[0] for row in cursor.fetchall()]
+    all_playlists = _unique_media_labels(row[0] for row in cursor.fetchall())
 
     if not all_playlists:
         all_playlists = ['Default']
 
     # Strictly single playlist selection: default to first playlist
     req_playlist = request.args.get('playlist', '').strip()
-    if req_playlist in all_playlists:
-        selected_playlist = req_playlist
-    else:
-        selected_playlist = all_playlists[0]
+    selected_playlist = next((value for value in all_playlists
+                              if value.casefold() == req_playlist.casefold()), all_playlists[0])
 
     page = request.args.get('page', 1, type=int)
     if page < 1:
@@ -1597,12 +1685,13 @@ def _render_media_library(media_source, local_kind=None):
     selected_tags = [t.strip() for t in raw_tags.split(',') if t.strip()]
     search = request.args.get('search', '').strip()
     search_sql = """ AND (
-        INSTR(CASEFOLD(v.title), ?) > 0
-        OR INSTR(CASEFOLD(v.artist), ?) > 0
+        INSTR(CASEFOLD(COALESCE(v.title, '')), ?) > 0
+        OR INSTR(CASEFOLD(COALESCE(v.artist, '')), ?) > 0
         OR EXISTS (
             SELECT 1 FROM video_tags search_vt
             JOIN tags search_t ON search_t.id = search_vt.tag_id
-            WHERE search_vt.video_id = v.id AND INSTR(CASEFOLD(search_t.name), ?) > 0
+            WHERE search_vt.video_id = v.id AND LOWER(search_t.name) != 'fav'
+              AND INSTR(CASEFOLD(search_t.name), ?) > 0
         )
     )""" if search else ""
     search_args = [search.casefold()] * 3 if search else []
@@ -1610,14 +1699,29 @@ def _render_media_library(media_source, local_kind=None):
     # Category: optional; empty means no category filtering
     cursor.execute("""
         SELECT DISTINCT category FROM videos
-        WHERE playlist = ? AND category IS NOT NULL AND TRIM(category) != ''
+        WHERE CASEFOLD(TRIM(COALESCE(playlist, ''))) = ?
+          AND category IS NOT NULL AND TRIM(category) != ''
         ORDER BY category COLLATE NOCASE
-    """, (selected_playlist,))
-    playlist_categories = [row[0] for row in cursor.fetchall()]
-    req_category = request.args.get('category', '').strip()
-    selected_category = req_category if req_category in playlist_categories else ''
-    cat_sql = " AND v.category = ?" if selected_category else ""
+    """, (selected_playlist.casefold(),))
+    playlist_categories = _unique_media_labels(row[0] for row in cursor.fetchall())
+    req_category = request.args.get('category', '').strip().casefold()
+    selected_category = next((value for value in playlist_categories
+                              if value.casefold() == req_category), '')
+    cat_sql = " AND REMOTE_CATEGORY_MATCH(v.category, ?)" if selected_category else ""
     cat_args = [selected_category] if selected_category else []
+
+    cursor.execute("""
+        SELECT DISTINCT artist FROM videos
+        WHERE CASEFOLD(TRIM(COALESCE(playlist, ''))) = ?
+          AND (? = '' OR REMOTE_CATEGORY_MATCH(category, ?))
+          AND artist IS NOT NULL AND TRIM(artist) != ''
+        ORDER BY artist COLLATE NOCASE, artist
+    """, (selected_playlist.casefold(), selected_category, selected_category))
+    artists = _unique_media_labels(row[0] for row in cursor.fetchall())
+    requested_artist = request.args.get('artist', '').strip().casefold()
+    selected_artist = next((value for value in artists if value.casefold() == requested_artist), '')
+    artist_sql = " AND CASEFOLD(TRIM(COALESCE(v.artist, ''))) = ?" if selected_artist else ""
+    artist_args = [selected_artist.casefold()] if selected_artist else []
 
     # every category in use, offered as suggestions when editing a video
     cursor.execute("""
@@ -1625,7 +1729,7 @@ def _render_media_library(media_source, local_kind=None):
         WHERE category IS NOT NULL AND TRIM(category) != ''
         ORDER BY category COLLATE NOCASE
     """)
-    all_categories = [row[0] for row in cursor.fetchall()]
+    all_categories = _unique_media_labels(row[0] for row in cursor.fetchall())
 
     # 2. Fetch tags belonging to this playlist/category (excluding playlist name itself)
     cursor.execute(f"""
@@ -1633,10 +1737,11 @@ def _render_media_library(media_source, local_kind=None):
         FROM tags t
         JOIN video_tags vt ON t.id = vt.tag_id
         JOIN videos v ON vt.video_id = v.id
-        WHERE v.playlist = ?{cat_sql} AND LOWER(t.name) != LOWER(?)
+                WHERE CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?{cat_sql}
+                    AND LOWER(t.name) != LOWER(?) AND LOWER(t.name) != 'fav'
         GROUP BY t.id
         ORDER BY count DESC, t.name ASC
-    """, [selected_playlist] + cat_args + [selected_playlist])
+        """, [selected_playlist.casefold()] + cat_args + [selected_playlist])
     all_tags = [dict(r) for r in cursor.fetchall()]
 
     # 3. Query videos
@@ -1648,47 +1753,49 @@ def _render_media_library(media_source, local_kind=None):
                 FROM videos v
                 JOIN video_tags vt ON v.id = vt.video_id
                 JOIN tags t ON vt.tag_id = t.id
-                WHERE v.playlist = ?{cat_sql} AND t.name IN ({placeholders}){search_sql}
+                WHERE CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?{cat_sql}{artist_sql}
+                  AND t.name IN ({placeholders}){search_sql}
                 GROUP BY v.id
                 HAVING COUNT(DISTINCT t.id) = ?
             )
         """
-        cursor.execute(count_sql, [selected_playlist] + cat_args + selected_tags + search_args + [len(selected_tags)])
+        cursor.execute(count_sql, [selected_playlist.casefold()] + cat_args + artist_args + selected_tags + search_args + [len(selected_tags)])
         total_videos = cursor.fetchone()[0]
 
         select_sql = f"""
-            SELECT v.*, 
+            SELECT v.*, {FAV_SQL.format(id='v.id')} AS fav,
                    (SELECT GROUP_CONCAT(t2.name, ',') 
                     FROM tags t2 
                     JOIN video_tags vt2 ON t2.id = vt2.tag_id 
-                    WHERE vt2.video_id = v.id AND LOWER(t2.name) != LOWER(?)) AS tag_list
+                    WHERE vt2.video_id = v.id AND LOWER(t2.name) != LOWER(?) AND LOWER(t2.name) != 'fav') AS tag_list
             FROM videos v
             JOIN video_tags vt ON v.id = vt.video_id
             JOIN tags t ON vt.tag_id = t.id
-            WHERE v.playlist = ?{cat_sql} AND t.name IN ({placeholders}){search_sql}
+            WHERE CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?{cat_sql}{artist_sql}
+              AND t.name IN ({placeholders}){search_sql}
             GROUP BY v.id
             HAVING COUNT(DISTINCT t.id) = ?
             ORDER BY v.id DESC
             LIMIT ? OFFSET ?
         """
-        cursor.execute(select_sql, [selected_playlist, selected_playlist] + cat_args + selected_tags + search_args + [len(selected_tags), per_page, offset])
+        cursor.execute(select_sql, [selected_playlist, selected_playlist.casefold()] + cat_args + artist_args + selected_tags + search_args + [len(selected_tags), per_page, offset])
         videos = [dict(r) for r in cursor.fetchall()]
     else:
-        cursor.execute(f"SELECT COUNT(*) FROM videos v WHERE v.playlist = ?{cat_sql}{search_sql}", [selected_playlist] + cat_args + search_args)
+        cursor.execute(f"SELECT COUNT(*) FROM videos v WHERE CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?{cat_sql}{artist_sql}{search_sql}", [selected_playlist.casefold()] + cat_args + artist_args + search_args)
         total_videos = cursor.fetchone()[0]
 
         select_sql = f"""
-            SELECT v.*, 
+            SELECT v.*, {FAV_SQL.format(id='v.id')} AS fav,
                    (SELECT GROUP_CONCAT(t.name, ',') 
                     FROM tags t 
                     JOIN video_tags vt ON t.id = vt.tag_id 
-                    WHERE vt.video_id = v.id AND LOWER(t.name) != LOWER(?)) AS tag_list
+                    WHERE vt.video_id = v.id AND LOWER(t.name) != LOWER(?) AND LOWER(t.name) != 'fav') AS tag_list
             FROM videos v
-            WHERE v.playlist = ?{cat_sql}{search_sql}
+            WHERE CASEFOLD(TRIM(COALESCE(v.playlist, ''))) = ?{cat_sql}{artist_sql}{search_sql}
             ORDER BY v.id DESC
             LIMIT ? OFFSET ?
         """
-        cursor.execute(select_sql, [selected_playlist, selected_playlist] + cat_args + search_args + [per_page, offset])
+        cursor.execute(select_sql, [selected_playlist, selected_playlist.casefold()] + cat_args + artist_args + search_args + [per_page, offset])
         videos = [dict(r) for r in cursor.fetchall()]
 
     conn.close()
@@ -1703,6 +1810,8 @@ def _render_media_library(media_source, local_kind=None):
                            selected_playlist=selected_playlist,
                            playlist_categories=playlist_categories,
                            selected_category=selected_category,
+                           artists=artists,
+                           selected_artist=selected_artist,
                            all_categories=all_categories,
                            all_tags=all_tags,
                            selected_tags=selected_tags,

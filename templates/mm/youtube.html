@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Atiq's {{ media_label }} Player</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/mm.css') }}?v=6">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mm.css') }}?v=9">
     <!-- Google Cast SDK -->
     {% if media_source != 'local' %}
     <script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
@@ -14,67 +14,58 @@
     <div class="mm-container" id="appContainer" data-page="{{ page }}" data-total-pages="{{ total_pages }}" data-playlist="{{ selected_playlist }}"
             data-playlist-options='{{ all_playlists | tojson }}' data-category-options='{{ all_categories | tojson }}'
             data-source-type="{{ media_source }}" data-api-base="{{ api_base }}">
-        <!-- Top Header: playlist · tags · icon actions -->
-        <header class="mm-header">
-            <select id="playlistFilterSelect" class="playlist-select" aria-label="Playlist">
-                {% for pl in all_playlists %}
-                    <option value="{{ pl }}" {% if selected_playlist == pl %}selected{% endif %}>{{ pl }}</option>
-                {% endfor %}
-            </select>
-
-            <select id="categoryFilterSelect" class="playlist-select category-select" aria-label="Category">
-                <option value="" {% if not selected_category %}selected{% endif %}>All</option>
-                {% for c in playlist_categories %}
-                    <option value="{{ c }}" {% if selected_category == c %}selected{% endif %}>{{ c }}</option>
-                {% endfor %}
-            </select>
-
-            <div class="tag-filter-bar">
-                <span class="tag-filter-title">Tags</span>
-                {% if all_tags %}
-                {% for t in all_tags %}
-                    {% set is_selected = t.name in selected_tags %}
-                    {% if is_selected %}
-                        {% set new_tags = selected_tags | reject('equalto', t.name) | list %}
-                    {% else %}
-                        {% set new_tags = (selected_tags + [t.name]) | list %}
-                    {% endif %}
-                    <a href="{{ url_for(route_endpoint, playlist=selected_playlist, category=selected_category or None, tags=new_tags|join(',')) }}" 
-                       class="tag-chip {% if is_selected %}active{% endif %}" 
-                       data-tag="{{ t.name }}">
-                        {{ t.name }} <span class="tag-count">{{ t.count }}</span>
-                    </a>
-                {% endfor %}
-                {% else %}
-                <span class="tag-filter-empty">No tags</span>
-                {% endif %}
-            </div>
-
-            <div class="header-right">
-                {% if media_source != 'local' %}<label class="icon-btn audio-btn" title="Audio only (A)">
-                    <input type="checkbox" id="audioOnlyToggle">
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-                        <path d="M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h2a1 1 0 0 0 1-1v-6a1 1 0 0 0-1-1H5v-1a7 7 0 0 1 14 0v1h-2a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z"/>
-                    </svg>
-                </label>{% endif %}
-                {% if media_source == 'youtube' %}
-                <button class="icon-btn" id="openDownloadBtn" type="button" title="Download current video" aria-label="Download current video" {% if not videos %}disabled{% endif %}>
-                    <i data-lucide="download" aria-hidden="true">&#8681;</i>
-                </button>
-                {% endif %}
-                <button class="icon-btn" id="openAddModalBtn" type="button" title="Add video (+)" aria-label="Add video">+</button>
-                <!-- revealed by JS only when a Cast device is available -->
-                <div class="cast-wrapper" id="castWrapper" title="Cast to TV (C)" hidden>
-                    <google-cast-launcher id="castbutton"></google-cast-launcher>
-                </div>
-                <button class="icon-btn" id="shortcutsHelpBtn" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
-            </div>
-        </header>
-
         <!-- Main Two-Column View -->
         <div class="mm-main-layout">
             <!-- Left Side: Active Player & Control Bar -->
             <div class="player-column">
+                <header class="mm-header">
+                    <div class="media-filter-row">
+                        <select id="playlistFilterSelect" class="playlist-select" aria-label="Playlist">
+                            {% for pl in all_playlists %}
+                                <option value="{{ pl }}" {% if selected_playlist == pl %}selected{% endif %}>{{ pl }}</option>
+                            {% endfor %}
+                        </select>
+                        <select id="categoryFilterSelect" class="playlist-select category-select" aria-label="Category">
+                            <option value="" {% if not selected_category %}selected{% endif %}>All</option>
+                            {% for c in playlist_categories %}
+                                <option value="{{ c }}" {% if selected_category == c %}selected{% endif %}>{{ c }}</option>
+                            {% endfor %}
+                        </select>
+                        <select id="artistFilterSelect" class="playlist-select artist-select" aria-label="Artist">
+                            <option value="" {% if not selected_artist %}selected{% endif %}>All artists</option>
+                            {% for artist in artists %}
+                                <option value="{{ artist }}" {% if selected_artist == artist %}selected{% endif %}>{{ artist }}</option>
+                            {% endfor %}
+                        </select>
+                        <form class="media-search" action="{{ url_for(route_endpoint) }}" method="get" role="search">
+                            <input type="hidden" name="playlist" value="{{ selected_playlist }}">
+                            <input type="hidden" name="category" value="{{ selected_category }}">
+                            <input type="hidden" name="artist" value="{{ selected_artist }}">
+                            <input type="hidden" name="tags" value="{{ selected_tags|join(',') }}">
+                            <input type="search" name="search" value="{{ search }}" placeholder="Search" aria-label="Search title, tags, or artist">
+                            <button class="icon-btn" type="submit" title="Search" aria-label="Search"><i data-lucide="search" aria-hidden="true"></i></button>
+                        </form>
+                    </div>
+                    <div class="tag-filter-bar">
+                        <span class="tag-filter-title">Tags</span>
+                        {% if all_tags %}
+                            {% for t in all_tags %}
+                                {% set is_selected = t.name in selected_tags %}
+                                {% if is_selected %}
+                                    {% set new_tags = selected_tags | reject('equalto', t.name) | list %}
+                                {% else %}
+                                    {% set new_tags = (selected_tags + [t.name]) | list %}
+                                {% endif %}
+                                <a href="{{ url_for(route_endpoint, playlist=selected_playlist, category=selected_category or None, artist=selected_artist or None, tags=new_tags|join(','), search=search or None) }}"
+                                   class="tag-chip {% if is_selected %}active{% endif %}" data-tag="{{ t.name }}">
+                                    {{ t.name }} <span class="tag-count">{{ t.count }}</span>
+                                </a>
+                            {% endfor %}
+                        {% else %}
+                            <span class="tag-filter-empty">No tags</span>
+                        {% endif %}
+                    </div>
+                </header>
                 {% if videos %}
                     {% set initial_vid = videos[0] %}
                     <div class="active-video-container" id="activeVideoCard" data-source-type="{{ media_source }}"
@@ -180,8 +171,28 @@
             <!-- Right Side: Playlist Sidebar (10 Items) & Scrollable Numbered Pagination -->
             <div class="playlist-column">
                 <div class="playlist-header">
-                    <h3>{{ selected_playlist }} ({{ total_videos }} videos)</h3>
-                    <span class="page-indicator">Page {{ page }} of {{ total_pages }}</span>
+                    <div class="playlist-heading">
+                        <h3>{{ selected_playlist }} ({{ total_videos }} videos)</h3>
+                        <span class="page-indicator">Page {{ page }} of {{ total_pages }}</span>
+                    </div>
+                    <div class="header-right">
+                        {% if media_source != 'local' %}<label class="icon-btn audio-btn" title="Audio only (A)">
+                            <input type="checkbox" id="audioOnlyToggle">
+                            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                                <path d="M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h2a1 1 0 0 0 1-1v-6a1 1 0 0 0-1-1H5v-1a7 7 0 0 1 14 0v1h-2a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z"/>
+                            </svg>
+                        </label>{% endif %}
+                        {% if media_source == 'youtube' %}
+                            <button class="icon-btn" id="openDownloadBtn" type="button" title="Download current video" aria-label="Download current video" {% if not videos %}disabled{% endif %}>
+                                <i data-lucide="download" aria-hidden="true">&#8681;</i>
+                            </button>
+                        {% endif %}
+                        <button class="icon-btn" id="openAddModalBtn" type="button" title="Add video (+)" aria-label="Add video">+</button>
+                        <div class="cast-wrapper" id="castWrapper" title="Cast to TV (C)" hidden>
+                            <google-cast-launcher id="castbutton"></google-cast-launcher>
+                        </div>
+                        <button class="icon-btn" id="shortcutsHelpBtn" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+                    </div>
                 </div>
 
                 <div class="playlist-items-list" id="playlistList">
@@ -198,6 +209,7 @@
                          data-chapter-checked="{{ v.chapter_checked or 0 }}"
                          data-playlist="{{ v.playlist or selected_playlist }}"
                          data-category="{{ v.category or '' }}"
+                         data-fav="{{ 'true' if v.fav else 'false' }}"
                          data-is-new="{{ v.is_new }}"
                          data-tags="{{ v.tag_list or '' }}">
                         <div class="item-thumb-wrapper">
@@ -207,13 +219,26 @@
                         <div class="item-info">
                             <h4 class="item-title">{{ v.title }}</h4>
                             <p class="item-artist">{{ v.artist }}</p>
-                            {% if v.tag_list %}
+                            {% if v.tag_list or v.fav %}
                             <div class="item-tags">
+                                {% if v.fav %}<span class="mini-tag" data-tag="fav">fav</span>{% endif %}
                                 {% for tag in v.tag_list.split(',')[:3] %}
-                                    <span class="mini-tag">{{ tag }}</span>
+                                    <span class="mini-tag" data-tag="{{ tag }}">{{ tag }}</span>
                                 {% endfor %}
                             </div>
                             {% endif %}
+                        </div>
+                        <div class="item-actions">
+                            <button type="button" class="item-action-btn item-fav-btn" data-item-action="favorite"
+                                    aria-pressed="{{ 'true' if v.fav else 'false' }}"
+                                    aria-label="{{ 'Unlike' if v.fav else 'Like' }} {{ v.title }}"
+                                    title="{{ 'Unlike' if v.fav else 'Like' }}">
+                                <span class="item-action-icon" aria-hidden="true">{% if v.fav %}&#9829;{% else %}&#9825;{% endif %}</span>
+                            </button>
+                            <button type="button" class="item-action-btn" data-item-action="trash"
+                                    aria-label="Move {{ v.title }} to trash" title="Move to trash">
+                                <span class="item-action-icon" aria-hidden="true">&#128465;</span>
+                            </button>
                         </div>
                     </div>
                     {% endfor %}
@@ -225,14 +250,14 @@
                     {% set cat_param = selected_category or None %}
                     
                     {% if page > 1 %}
-                        <a href="{{ url_for(route_endpoint, page=page-1, playlist=selected_playlist, category=cat_param, tags=tags_param) }}" class="arrow-btn" title="Previous Page">&laquo;</a>
+                        <a href="{{ url_for(route_endpoint, page=page-1, playlist=selected_playlist, category=cat_param, artist=selected_artist or None, tags=tags_param, search=search or None) }}" class="arrow-btn" title="Previous Page">&laquo;</a>
                     {% else %}
                         <span class="arrow-btn disabled">&laquo;</span>
                     {% endif %}
 
                     <div class="pagination-scroll-track" id="pageScrollTrack">
                         {% for p in range(1, total_pages + 1) %}
-                            <a href="{{ url_for(route_endpoint, page=p, playlist=selected_playlist, category=cat_param, tags=tags_param) }}"
+                            <a href="{{ url_for(route_endpoint, page=p, playlist=selected_playlist, category=cat_param, artist=selected_artist or None, tags=tags_param, search=search or None) }}"
                                class="page-num-pill {% if p == page %}active{% endif %}"
                                data-page-num="{{ p }}">
                                 {{ p }}
@@ -241,7 +266,7 @@
                     </div>
 
                     {% if page < total_pages %}
-                        <a href="{{ url_for(route_endpoint, page=page+1, playlist=selected_playlist, category=cat_param, tags=tags_param) }}" class="arrow-btn" title="Next Page">&raquo;</a>
+                        <a href="{{ url_for(route_endpoint, page=page+1, playlist=selected_playlist, category=cat_param, artist=selected_artist or None, tags=tags_param, search=search or None) }}" class="arrow-btn" title="Next Page">&raquo;</a>
                     {% else %}
                         <span class="arrow-btn disabled">&raquo;</span>
                     {% endif %}
@@ -324,6 +349,6 @@
     <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     {% endif %}
     <script src="{{ url_for('static', filename='js/mm_common.js') }}?v=2"></script>
-    <script src="{{ url_for('static', filename='js/mm_youtube.js') }}?v=5"></script>
+    <script src="{{ url_for('static', filename='js/mm_youtube.js') }}?v=8"></script>
 </body>
 </html>

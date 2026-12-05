@@ -75,7 +75,7 @@ function updateSetupControls() {
     if (!isPlayerPage) return;
     const step = getSetupAction();
     const isSetup = Boolean(step);
-    document.querySelectorAll('.c2-progress-books-section, .player-controls, .player-decks-section').forEach(section => {
+    document.querySelectorAll('.c2-progress-books-section, .player-controls, #progressCards, #openStealPanel').forEach(section => {
         section.inert = isSetup;
         section.classList.toggle('c2-setup-disabled', isSetup);
     });
@@ -89,10 +89,8 @@ function updateSetupControls() {
     setupControlsActive = isSetup;
     if (isSetup) {
         selectedPlayerTool = step.player === PLAYER_ID ? step.piece : null;
-        selectedHandCards = [];
         pendingResourceCards = [];
-        document.getElementById('resourceSelectionTray').hidden = true;
-        document.getElementById('selectedCardCount').textContent = '0';
+        updateResourceSelectionTray('drop');
     }
     updateUndoButton();
 }
@@ -1706,12 +1704,12 @@ async function applyKnightAction(action) {
         player.hand.splice(grainIndex, 1);
         knight.active = true;
         knight.activatedThisTurn = true;
-        actionMessage = 'activated a knight';
+        //actionMessage = 'activated a knight';
     } 
     else if (action === 'remove') {
         savePlayerStateToHistory();
         structures.splice(knightIndex, 1);
-        actionMessage = 'removed a knight from the board';
+        //actionMessage = 'removed a knight from the board';
     } 
     else{
         return;
@@ -3682,7 +3680,6 @@ canvas.addEventListener('click', async (event) => {
             drawBoard();
             updatePlayerUI();
             await saveAllPlayerStatesToBackend(true);
-            showMessage(`Free ${activeLabel}${levelName} knight placed!`);
             return;
         }
 
@@ -4543,14 +4540,35 @@ function updateHandSelectionButtons() {
     const dropButton = document.querySelector('[data-hand-action="drop"]');
     if (dropButton) dropButton.textContent = count ? `Drop ${count}` : 'Drop';
 }
-function fitGameMap() {
+function fitGameMap(aspectRatio) {
     const map = isGamePage && document.querySelector('.game-map');
     if (!map || map.offsetParent === null) return;
     const available = window.innerHeight - (map.getBoundingClientRect().top + window.scrollY) - 12;
-    map.style.maxWidth = `${Math.max(240, available * 1.2)}px`;
+    map.style.maxWidth = `${Math.max(240, available * aspectRatio)}px`;
 }
 function resizeCanvas() {
-    fitGameMap();
+    let minRawX = Infinity, maxRawX = -Infinity, minRawY = Infinity, maxRawY = -Infinity;
+    boardTiles.forEach(tile => {
+        const rawPixel = hexToRawPixel(tile.q, tile.r);
+        const vertices = getHexVertices(rawPixel.x, rawPixel.y, TILE_RADIUS);
+        vertices.forEach(vertex => {
+            minRawX = Math.min(minRawX, vertex.x);
+            maxRawX = Math.max(maxRawX, vertex.x);
+            minRawY = Math.min(minRawY, vertex.y);
+            maxRawY = Math.max(maxRawY, vertex.y);
+        });
+    });
+    const portExtent = HEX_SIZE * 0.4 + PORT_SIZE;
+    minRawX -= portExtent;
+    maxRawX += portExtent;
+    minRawY -= portExtent;
+    maxRawY += portExtent;
+    const boardWithPortsWidth = maxRawX - minRawX;
+    const boardWithPortsHeight = maxRawY - minRawY;
+    const aspectRatio = isGamePage && boardTiles.length
+        ? boardWithPortsWidth / boardWithPortsHeight : 1.2;
+    if (isGamePage) document.body.style.setProperty('--c2-map-aspect', aspectRatio);
+    fitGameMap(aspectRatio);
     if (isGamePage && canvas.parentElement.clientWidth === 0) return;
 
     const PLAYER_MAP_ZOOM = 1.6;
@@ -4560,7 +4578,6 @@ function resizeCanvas() {
         ? canvas.parentElement.offsetWidth - canvas.parentElement.clientLeft * 2
         : canvas.parentElement.clientWidth;
     const containerHeight = canvas.parentElement.clientHeight;
-    const aspectRatio = 1.2;
     if (isPlayerPage) {
         canvas.parentElement.style.height = `${containerWidth / aspectRatio}px`;
     }
@@ -4572,28 +4589,7 @@ function resizeCanvas() {
     canvas.style.width = `${newWidth}px`;
     canvas.style.height = `${newHeight}px`;
 
-    let minRawX = Infinity, maxRawX = -Infinity, minRawY = Infinity, maxRawY = -Infinity;
     if (boardTiles.length > 0) {
-        boardTiles.forEach(tile => {
-            const rawPixel = hexToRawPixel(tile.q, tile.r);
-            const vertices = getHexVertices(rawPixel.x, rawPixel.y, TILE_RADIUS);
-            vertices.forEach(v => {
-                minRawX = Math.min(minRawX, v.x);
-                maxRawX = Math.max(maxRawX, v.x);
-                minRawY = Math.min(minRawY, v.y);
-                maxRawY = Math.max(maxRawY, v.y);
-            });
-        });
-
-        const boardActualWidth = maxRawX - minRawX;
-        const boardActualHeight = maxRawY - minRawY;
-        const portExtent = HEX_SIZE * 0.4 + PORT_SIZE;
-        minRawX -= portExtent;
-        maxRawX += portExtent;
-        minRawY -= portExtent;
-        maxRawY += portExtent;
-        const boardWithPortsWidth = maxRawX - minRawX;
-        const boardWithPortsHeight = maxRawY - minRawY;
         const baseBoardPadding = isPlayerPage && window.matchMedia('(max-width: 768px)').matches ? 12 : 48;
         const boardPadding = baseBoardPadding * zoomFactor;
 
@@ -5154,7 +5150,7 @@ async function commitPendingResourceCards() {
 
         await saveAllPlayerStatesToBackend(true);
         updatePlayerUI();
-        showMessage(`Added ${selectedResources.length} card(s) to your hand.`);
+        
     } catch (err) {
         console.error('Card pick error:', err);
     } finally {
@@ -5165,6 +5161,7 @@ async function commitPendingResourceCards() {
 
 
 function toggleCardSelection(cardElement, resourceType) {
+    if (isCardOperationPending) return;
     if (pendingResourceCards.length > 0) {
         showMessage('Clear the staged resource picks before selecting hand cards.');
         return;
@@ -5190,7 +5187,7 @@ function toggleCardSelection(cardElement, resourceType) {
 }
 
 async function transferOrDropSelectedCards(currentPlayerId, targetPlayerId) {
-    if (allPlayersData._turnPhase === 'setup' || isCardOperationPending) return;
+    if (isCardOperationPending) return;
     if (selectedHandCards.length === 0) {
         showMessage('No cards selected to transfer/drop.', 'error');
         return;
@@ -5198,43 +5195,34 @@ async function transferOrDropSelectedCards(currentPlayerId, targetPlayerId) {
 
     isCardOperationPending = true;
     try {
-        // 1. Snapshot selections FIRST
         const transferredCards = [...selectedHandCards];
+        const response = await fetch('/catan2/hand_transaction', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                action: targetPlayerId === 'NA' ? 'drop' : 'give',
+                player_id: currentPlayerId,
+                target_id: targetPlayerId === 'NA' ? null : targetPlayerId,
+                cards: transferredCards
+            })
+        });
+        const result = await response.json();
+        if (!response.ok || result.status !== 'success') {
+            throw new Error(result.message || 'Card transaction failed.');
+        }
+        if (result.info?.verified !== true) {
+            throw new Error('Card transaction could not be verified.');
+        }
         selectedHandCards = [];
         document.getElementById('selectedCardCount').textContent = '0';
         updateResourceSelectionTray('drop');
-
-        // 2. Refresh server state
         await loadAllPlayerStatesFromBackend();
-
-        const cardCounts = transferredCards.reduce((counts, resourceType) => {
-            counts[resourceType] = (counts[resourceType] || 0) + 1;
-            return counts;
-        }, {});
-
-        savePlayerStateToHistory();
-
-        // 3. Deduct from sender and add to recipient
-        transferredCards.forEach(item => {
-            const index = allPlayersData[currentPlayerId].hand.indexOf(item);
-            if (index > -1) {
-                allPlayersData[currentPlayerId].hand.splice(index, 1);
-                if (targetPlayerId !== 'NA' && allPlayersData[targetPlayerId]) {
-                    allPlayersData[targetPlayerId].hand.push(item);
-                }
-            }
-        });
-
-        socket.emit('catan2_game_action_log', {
-            pid: currentPlayerId,
-            message: targetPlayerId === 'NA' ? 'dropped cards' : `gave cards to ${allPlayersData[targetPlayerId]?.playerName}`,
-            cards: cardCounts,
-            action: targetPlayerId === 'NA' ? 'dropped' : 'gave',
-            target: targetPlayerId === 'NA' ? null : targetPlayerId
-        });
-
-        await saveAllPlayerStatesToBackend(true);
         updatePlayerUI();
+        showMessage(targetPlayerId === 'NA'
+            ? `Dropped ${result.info.count} card(s).`
+            : `Transferred ${result.info.count} card(s) to ${result.info.target_name}.`);
+    } catch (error) {
+        showMessage(`${error.message || 'Card transaction failed.'} Refresh your hand before retrying.`, 'error');
     } finally {
         isCardOperationPending = false;
     }
@@ -5358,14 +5346,6 @@ function renderGameDiceResult(dice, eventFace, playerName = '') {
     const displayElement = document.getElementById('diceroll');
     if (!displayElement) return;
     displayElement.innerHTML = `<div class="dice-result" aria-live="polite">${getDiceFaceHTML(dice[0], 'red')}${getDiceFaceHTML(dice[1], 'yellow')}${getEventDieFaceHTML(eventFace)}</div>`;
-    const name = shortPlayerName(playerName || allPlayersData.lastDiceRoll?.player_name
-        || allPlayersData[allPlayersData.lastDiceRoll?.player]?.playerName);
-    if (isGamePage && name && !/^(player|playe$)/i.test(name)) {
-        const label = document.createElement('strong');
-        label.className = 'c2-dice-player';
-        label.textContent = name;
-        displayElement.querySelector('.dice-result').prepend(label);
-    }
     displayElement.classList.remove('rolling');
     displayElement.classList.add('final-roll');
 }
@@ -5699,18 +5679,16 @@ function renderVpAwardLog() {
         const item = document.createElement('li');
         const description = document.createElement('span');
         description.textContent = award.type === 'metropolis'
-            ? `${award.track} Metrop > `
+            ? `${{ politics: 'PMP', trade: 'TMP', science: 'SMP' }[award.track]} > `
             : award.type === 'title'
-                ? `${award.title} > `
-                : award.type === 'progress_vp'
-                    ? ''
-                    : 'Victory Point > ';
+                ? `${award.title === 'Longest Road' ? 'LR' : award.title} > `
+                : 'VP > ';
         const playerName = document.createElement('strong');
         playerName.className = 'c2-vp-log-player';
         playerName.textContent = award.playerName;
         description.appendChild(playerName);
         if (award.type === 'progress_vp') {
-            description.appendChild(document.createTextNode(` > (VP) ${award.card}`));
+            description.appendChild(document.createTextNode(` (${award.card})`));
         }
         item.appendChild(description);
         log.appendChild(item);
