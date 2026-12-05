@@ -673,14 +673,54 @@
             background: #f0f3f2;
             color: #29453e;
         }
+        .c2-progress-modal-body {
+            display: grid;
+            grid-template-columns: 120px minmax(0, 1fr);
+            gap: 14px;
+            align-items: start;
+            text-align: left;
+        }
+        .c2-progress-modal-body.no-card-image {
+            grid-template-columns: 1fr;
+        }
+        .c2-progress-modal-card-preview {
+            width: 120px;
+            aspect-ratio: 72 / 99;
+            object-fit: cover;
+            border-radius: 8px;
+            border: 2px solid #c9d7d3;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+            background: #f7faf9;
+        }
+        .c2-progress-modal-card-preview[hidden] {
+            display: none !important;
+        }
+        .c2-progress-modal-details {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            min-width: 0;
+        }
         .c2-progress-card-note {
             padding: 10px;
             border-left: 3px solid #176b5b;
+            border-radius: 4px;
             background: #f3f7f6;
             color: #29453e;
             font-size: 0.9rem;
+            line-height: 1.4;
             text-align: left;
         }
+        @media (max-width: 480px) {
+            .c2-progress-modal-body {
+                grid-template-columns: 96px minmax(0, 1fr);
+                gap: 10px;
+            }
+            .c2-progress-modal-card-preview {
+                width: 96px;
+            }
+        }
+
         .c2-progress-discard-choice {
             width: 90%;
             aspect-ratio: 2 / 3;
@@ -792,7 +832,7 @@
             padding: 0;
             order: 2; /* Sits below resource cards at the bottom */
         }
-        .catan2-player-page .player-decks-section .deck-display {
+                .catan2-player-page .player-decks-section .deck-display {
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -802,6 +842,24 @@
             margin-inline: auto;
             box-sizing: border-box;
         }
+
+        /* ⏳ Cooldown state for End Turn button */
+        .catan2-player-page .c2-turn-button[data-state="cooldown"] {
+            background: #d97706 !important; /* Prominent orange warning */
+            color: #ffffff !important;      /* Explicit white text */
+            border: 2px solid #fff !important;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), 0 0 10px rgba(217, 119, 6, 0.6) !important;
+            font-size: 0.95rem !important;
+            font-weight: 800 !important;
+            cursor: not-allowed !important;
+            display: grid !important;
+            place-items: center !important;
+        }
+        
+        .catan2-player-page .c2-turn-button[data-state="cooldown"] i {
+            display: none !important; /* Hide hourglass icon so only the countdown number is visible */
+        }
+
         /* progress cards (row 1) and resource/commodity cards (rows 2-3) look like one hand:
            same 5-column grid, same card size, no separate boxes */
         .catan2-player-page #progressCards,
@@ -897,9 +955,126 @@
             .catan2-player-page .player-controls { order: 6; }
             .catan2-player-page .player-decks-section { order: 7; }
         }
+        /* ℹ️ Info Button: Right of City (Row 2, Col 1) and On Top of House/Home (Row 3, Col 2) */
+        .catan2-player-page .c2-build-l-shape .c2-info-stats-btn {
+            grid-row: 2 !important;
+            grid-column: 2 !important;
+            display: grid;
+            place-items: center;
+            width: 40px;
+            min-width: 40px;
+            height: 40px;
+            min-height: 40px;
+            padding: 0;
+            border: 2px solid #fff;
+            border-radius: 50%;
+            background: #2563eb;
+            color: #fff;
+            font-size: 1rem;
+            line-height: 1;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+            cursor: pointer;
+            pointer-events: auto;
+            touch-action: manipulation;
+        }
+        .catan2-player-page .c2-build-l-shape .c2-info-stats-btn:hover {
+            background: #1d4ed8;
+        }
+        @media (max-width: 768px) {
+            .catan2-player-page .c2-build-l-shape .c2-info-stats-btn {
+                width: 36px;
+                min-width: 36px;
+                height: 36px;
+                min-height: 36px;
+                font-size: 0.95rem;
+            }
+        }
+
+        /* 📊 Player Stats Modal Overlay (Guaranteed to Center on Screen Above Everything) */
+        #playerStatsModal {
+            position: fixed !important;
+            inset: 0 !important;
+            z-index: 2000 !important;
+            background: rgba(15, 23, 42, 0.65) !important;
+            display: flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            padding: 12px !important;
+            box-sizing: border-box !important;
+        }
+        #playerStatsModal.hidden {
+            display: none !important;
+        }
+        .c2-player-stats-modal {
+            width: min(95vw, 480px);
+            max-width: 480px;
+            padding: 18px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            background: #ffffff !important;
+            border-radius: 12px !important;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45) !important;
+            border: 1px solid #cbd5d1 !important;
+        }
+
+        .c2-player-stats-table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            font-family: Inter, sans-serif;
+            font-size: 0.92rem;
+        }
+        .c2-player-stats-table th,
+        .c2-player-stats-table td {
+            height: 36px;
+            padding: 4px 4px;
+            border: 1px solid #cbd5d1;
+            text-align: center;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .c2-player-stats-table th:first-child,
+        .c2-player-stats-table td:first-child {
+            width: 22%;
+            text-align: left;
+            padding-left: 8px;
+            font-weight: 800;
+            color: #29453e;
+            background: #f3f7f6;
+        }
+        .c2-player-stats-table thead th {
+            background: #e2ece9;
+            font-weight: 800;
+            text-transform: capitalize;
+        }
+        .c2-player-stats-table tr.c2-stats-row-scr td:not(:first-child) {
+            font-size: 1.15rem;
+            font-weight: 800;
+            color: #145347;
+            background: #eef6f3;
+        }
+        .c2-player-stats-bb-footer {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 8px 12px;
+            border-radius: 7px;
+            background: #f3f7f6;
+            border: 1px solid #cbd5d1;
+            font: 800 1rem Inter, sans-serif;
+            color: #203b33;
+        }
+        .c2-player-stats-bb-footer.is-attack {
+            background: #fef2f2;
+            border-color: #f87171;
+            color: #b91c1c;
+        }
     </style>
 </head>
-<body class="catan-player-page catan2-player-page{% if player_color %} has-player-color{% endif %}" data-player-id="{{ player_id }}"{% if player_color %} style="--player-color: {{ player_color }}; --player-color-text: {{ '#1a1a1a' if player_color == '#F1C40F' else '#ffffff' }}"{% endif %}>
+<body class="catan-player-page catan2-player-page{% if player_color %} has-player-color{% endif %}" data-player-id="{{ player_id }}"{% if player_color %} style="--player-color: {{ player_color }}; --player-color-text: {{ '#1a1a1a' if player_color|lower in ['#f1c40f', '#ffffff'] else '#ffffff' }}"{% endif %}>
     <div class="container player-page-container">
         {% if not player_color %}
         <section class="player-color-picker" aria-labelledby="player-color-title">
@@ -943,7 +1118,10 @@
                     <button type="button" class="btn-tool" data-tool="road" title="Road" aria-label="Road"><i class="fas fa-road" aria-hidden="true"></i></button>
                     <button type="button" class="btn-tool" data-tool="house" title="House / Settlement" aria-label="House / Settlement"><i class="fas fa-home" aria-hidden="true"></i></button>
                     <button type="button" class="btn-tool" data-tool="knight" title="Knight" aria-label="Knight"><i class="fas fa-chess-knight" aria-hidden="true"></i></button>
+                    <button type="button" class="c2-info-stats-btn" id="openPlayerStatsModalBtn" onclick="if(typeof openPlayerStatsModal==='function'){openPlayerStatsModal(event)}else{alert('Please perform a Hard Reload (Ctrl+F5) to clear cached JavaScript.');}" title="Player Stats &amp; Barbarian Position" aria-label="Player Stats"><i class="fas fa-info" aria-hidden="true"></i></button>
+
                 </div>
+
 
                 <div class="c2-player-dice-corner" id="diceroll" aria-label="Last dice roll"></div>
                 <span class="turn-player-name c2-turn-player-name" id="currentTurnPlayerName" hidden></span>
@@ -1020,7 +1198,8 @@
                     <div class="resource-card" data-resource-type="hay">
                         <span class="card-text">Hay</span>
                     </div>
-                    <button type="button" class="btn btn-primary" id="progressCardButton" aria-label="Choose a progress card deck" title="Choose a progress card deck">Progress Card</button>
+                    <button type="button" class="c2-dynamic-progress-deck" id="progressCardButton" aria-label="Draw rolled progress card" title="Draw progress card" style="display: none; background-size: cover; background-position: center; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.3); border: 2px solid #fff;">
+                    </button>
                 </div>
             </div>
         </div>
@@ -1101,9 +1280,16 @@
     <div id="progressCardActionModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="progressCardActionTitle">
         <div class="modal-content c2-progress-modal">
             <h2 id="progressCardActionTitle"></h2>
-            <p id="progressCardActionMessage"></p>
-            <div id="progressCardActionChoices" class="c2-progress-card-choices"></div>
-            <p id="progressCardActionNotes" class="c2-progress-card-note" hidden></p>
+            <div class="c2-progress-modal-body" id="progressCardModalBody">
+                <!-- Left: Card Picture -->
+                <img id="progressCardActionImage" class="c2-progress-modal-card-preview" src="" alt="" hidden>
+                <!-- Right: Description, Prompt Message, and Choices -->
+                <div class="c2-progress-modal-details">
+                    <p id="progressCardActionNotes" class="c2-progress-card-note" hidden></p>
+                    <p id="progressCardActionMessage"></p>
+                    <div id="progressCardActionChoices" class="c2-progress-card-choices"></div>
+                </div>
+            </div>
             <div class="modal-buttons" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;">
                 <button type="button" id="confirmProgressCardAction" class="btn btn-confirm" style="background-color: #16a34a; color: white;">Play</button>
                 <button type="button" id="dropProgressCardAction" class="btn" style="background-color: #d97706; color: white;">Drop</button>
@@ -1111,6 +1297,7 @@
             </div>
         </div>
     </div>
+
 
     <div id="knightActionModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="knightActionTitle">
         <div class="modal-content c2-progress-modal c2-knight-action-modal">
@@ -1125,7 +1312,7 @@
                 </button>
                 <button type="button" class="c2-knight-action-option" data-knight-action="remove" title="Remove this knight from the board" aria-label="Remove knight"><i class="fas fa-trash" aria-hidden="true"></i></button>
                 <button type="button" class="c2-knight-action-option" data-knight-action="activate" title="Activate this knight for 1 grain" aria-label="Activate knight"><i class="fas fa-bolt" aria-hidden="true"></i></button>
-                <button type="button" class="c2-knight-action-option" id="cancelKnightAction" title="Close knight actions" aria-label="Close knight actions"><i class="fas fa-times" aria-hidden="true"></i></button>
+
             </div>
         </div>
     </div>
@@ -1157,6 +1344,81 @@
         </div>
     </div>
 
+    <!-- 📊 Player Stats & Barbarian Position Modal -->
+    <div id="playerStatsModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="playerStatsModalTitle">
+        <div class="modal-content c2-player-stats-modal">
+            <div style="display: flex; align-items: center; justify-content: space-between;">
+                <h2 id="playerStatsModalTitle" style="margin: 0; font-size: 1.15rem; font-weight: 700; color: #203b33;"> 
+                <div class="c2-player-stats-bb-footer" id="playerStatsBarbarianFooter">
+                <i class="fas fa-ship" aria-hidden="true"></i>
+                <span id="playerStatsBarbarianText">BB -7</span>
+                </div>
+                </h2>
+                <button type="button" onclick="closePlayerStatsModal()" style="display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid #cbd5d1; border-radius: 50%; background: #f0f3f2; color: #40544d; cursor: pointer; font-size: 1rem;">
+                    <i class="fas fa-times" aria-hidden="true"></i>
+                </button>
+            </div>
+
+            <table class="c2-player-stats-table" id="playerStatsTable">
+                <thead>
+                    <tr id="pstats-row-name">
+                        <th></th>
+                        <th data-pstats-col="0" hidden></th>
+                        <th data-pstats-col="1" hidden></th>
+                        <th data-pstats-col="2" hidden></th>
+                        <th data-pstats-col="3" hidden></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr class="c2-stats-row-scr">
+                        <td>Scr</td>
+                        <td data-pstats-cell="0-scr" hidden>0</td>
+                        <td data-pstats-cell="1-scr" hidden>0</td>
+                        <td data-pstats-cell="2-scr" hidden>0</td>
+                        <td data-pstats-cell="3-scr" hidden>0</td>
+                    </tr>
+                    <tr>
+                        <td>Cds</td>
+                        <td data-pstats-cell="0-cds" hidden>0-0</td>
+                        <td data-pstats-cell="1-cds" hidden>0-0</td>
+                        <td data-pstats-cell="2-cds" hidden>0-0</td>
+                        <td data-pstats-cell="3-cds" hidden>0-0</td>
+                    </tr>
+                    <tr>
+                        <td>Knt</td>
+                        <td data-pstats-cell="0-knt" hidden>0(0)</td>
+                        <td data-pstats-cell="1-knt" hidden>0(0)</td>
+                        <td data-pstats-cell="2-knt" hidden>0(0)</td>
+                        <td data-pstats-cell="3-knt" hidden>0(0)</td>
+                    </tr>
+                    <tr>
+                        <td>VP</td>
+                        <td data-pstats-cell="0-vp" hidden>0</td>
+                        <td data-pstats-cell="1-vp" hidden>0</td>
+                        <td data-pstats-cell="2-vp" hidden>0</td>
+                        <td data-pstats-cell="3-vp" hidden>0</td>
+                    </tr>
+                    <tr>
+                        <td>LVL</td>
+                        <td data-pstats-cell="0-lvl" hidden>000</td>
+                        <td data-pstats-cell="1-lvl" hidden>000</td>
+                        <td data-pstats-cell="2-lvl" hidden>000</td>
+                        <td data-pstats-cell="3-lvl" hidden>000</td>
+                    </tr>
+                    <tr>
+                        <td>MT</td>
+                        <td data-pstats-cell="0-mt" hidden>0</td>
+                        <td data-pstats-cell="1-mt" hidden>0</td>
+                        <td data-pstats-cell="2-mt" hidden>0</td>
+                        <td data-pstats-cell="3-mt" hidden>0</td>
+                    </tr>
+                </tbody>
+            </table>
+            
+        </div>
+    </div>
+
+
     <!-- Removed Socket.IO client library -->
     <!-- Load drawing utilities first, then game logic -->
     <script>
@@ -1171,7 +1433,7 @@
     </script>
     <script src="https://cdn.socket.io/4.0.0/socket.io.min.js"></script>
     <script src="{{ url_for('static', filename='js/catan_drawing_utils.js', v='5') }}"></script>
-    <script src="{{ url_for('static', filename='js/catan2_game_logic.js', v='31') }}"></script>
+    <script src="{{ url_for('static', filename='js/catan2_game_logic.js', v='32') }}"></script>
     <script>
     // Build menu: open/close only. Tool selection itself is still handled by catan2_game_logic.js.
     

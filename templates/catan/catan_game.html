@@ -9,6 +9,23 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.min.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/catan_game.css') }}?v=3">
+        <style>
+    /* High contrast text shadow so bright yellow, dark black, and blue are crisp on any background */
+    #assignpoint table tbody tr td {
+        font-weight: 700 !important;
+        text-shadow:
+            -1px -1px 0 #fff,
+             1px -1px 0 #fff,
+            -1px  1px 0 #fff,
+             1px  1px 0 #fff,
+             0px  2px 3px rgba(0, 0, 0, 0.35); /* Flat clean drop shadow */
+    }
+    #assignpoint table tbody tr td:first-child {
+        text-transform: capitalize;
+    }
+    </style>
+
+    
 </head>
 <body class="catan-game-page">
     <div class="main-container">
@@ -113,24 +130,50 @@
     <script src="{{ catan_asset_url('js/catan_game_logic.js') }}"></script>
 
     <!-- Display tweaks that run after your JS (no changes to catan_game_logic.js needed) -->
+       <!-- Display tweaks that run after your JS (no changes to catan_game_logic.js needed) -->
     <script>
     (function () {
         var box = document.getElementById('assignpoint');
         var title = document.getElementById('gameTurnTitle');
         var trim = function (s) { return (s || '').replace(/^\s+|\s+$/g, ''); };
 
-        // Score table: Cards shows "cards (dev)"; hide rows whose name starts with "player"
         var tableObs = new MutationObserver(fixTable);
         function fixTable() {
             tableObs.disconnect();
             var rows = box.querySelectorAll('tbody tr');
             for (var i = 0; i < rows.length; i++) {
-                var td = rows[i].children;
-                if (td.length < 6) continue;
+                var row = rows[i];
+                var td = row.children;
+                if (td.length < 5) continue;
+
+                var pId = row.dataset.playerId || ('player' + (i + 1));
                 var name = trim(td[0].textContent);
-                rows[i].style.display = /^player/i.test(name) ? 'none' : '';
+                var isInactive = /^player/i.test(name);
+                row.style.display = isInactive ? 'none' : '';
                 td[0].title = name;
-                var cards = trim(td[2].textContent.replace(/\s*\(.*\)\s*$/, '')) || '0';
+
+                if (!isInactive) {
+                    // 1. Capitalize Player Name
+                    var capitalized = name.charAt(0).toUpperCase() + name.slice(1);
+                    if (td[0].textContent !== capitalized) {
+                        td[0].textContent = capitalized;
+                    }
+
+                    // 2. Resolve Player's Dynamic Color from Game State
+                    var pColor = (window.CATAN_PLAYER_COLORS && window.CATAN_PLAYER_COLORS[pId])
+                        || (window.PLAYER_COLORS && window.PLAYER_COLORS[pId])
+                        || '';
+
+                    // 3. Color EVERY cell in the row cleanly
+                    if (pColor) {
+                        for (var c = 0; c < td.length; c++) {
+                            td[c].style.setProperty('color', pColor, 'important');
+                        }
+                    }
+                }
+
+                // Format Cards (dev)
+                var cards = trim(td[2].textContent.replace(/\s*\*\(.*\)\s*$/, '')) || '0';
                 var dev = trim(td[4].textContent) || '0';
                 var merged = cards + ' (' + dev + ')';
                 if (td[2].textContent !== merged) td[2].textContent = merged;
@@ -147,8 +190,8 @@
         }
         titleObs.observe(title, { childList: true, characterData: true, subtree: true });
         fixTitle();
-
     })();
     </script>
+
 </body>
 </html>

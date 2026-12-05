@@ -460,69 +460,88 @@ function drawCity(ctx, junction, color, offsetX, offsetY) {
     const y = junction.y + offsetY;
     const size = CITY_SIZE;
 
-    ctx.fillStyle = color;
-    //ctx.strokeStyle = '#333';
+    const outline = [
+        [-0.55, 0.45], [0.4, 0.45], [0.4, -0.75],
+        [0.18, -1], [-0.04, -0.75], [-0.04, -0.18],
+        [-0.55, -0.18]
+    ];
+    const depthX = 0.24;
+    const depthY = -0.18;
+    const hexColor = color.slice(1);
+    const colorValue = parseInt(hexColor.length === 3
+        ? hexColor.split('').map(channel => channel + channel).join('') : hexColor, 16);
+    const channels = [(colorValue >> 16) & 255, (colorValue >> 8) & 255, colorValue & 255];
+    const mixShade = (target, amount) => `rgb(${channels.map(channel =>
+        Math.round(channel + (target - channel) * amount)).join(', ')})`;
+    const sideShade = mixShade(colorValue === 0 ? 64 : 0, 0.25);
+    const roofShade = mixShade(colorValue === 0xffffff ? 220 : 255, 0.22);
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(size, size * 0.85);
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 1 / size;
     ctx.strokeStyle = getContrastColor(color);
-    ctx.lineWidth = 2;
 
-    ctx.fillRect(x - size / 2, y - size / 2, size, size);
-    ctx.strokeRect(x - size / 2, y - size / 2, size, size);
+    const drawFace = (vertices, shade = color) => {
+        ctx.beginPath();
+        ctx.moveTo(...vertices[0]);
+        vertices.slice(1).forEach(vertex => ctx.lineTo(...vertex));
+        ctx.closePath();
+        ctx.fillStyle = shade;
+        ctx.fill();
+        ctx.stroke();
+    };
 
-    ctx.fillRect(x - size * 0.4, y - size * 1.1, size * 0.3, size * 0.6);
-    ctx.strokeRect(x - size * 0.4, y - size * 1.1, size * 0.3, size * 0.6);
-
-    ctx.fillRect(x + size * 0.1, y - size * 1.1, size * 0.3, size * 0.6);
-    ctx.strokeRect(x + size * 0.1, y - size * 1.1, size * 0.3, size * 0.6);
-
-    ctx.fillRect(x - size / 2, y - size / 2 - 5, size / 5, 5);
-    ctx.fillRect(x - size / 10, y - size / 2 - 5, size / 5, 5);
-    ctx.fillRect(x + size / 5, y - size / 2 - 5, size / 5, 5);
+    for (let index = 1; index < outline.length - 1; index++) {
+        const start = outline[index];
+        const end = outline[index + 1];
+        drawFace([
+            start, [start[0] + depthX, start[1] + depthY],
+            [end[0] + depthX, end[1] + depthY], end
+        ], index === 1 || index === 4 ? sideShade : roofShade);
+    }
+    drawFace(outline);
+    ctx.restore();
 }
 
 function drawCityWall(ctx, junction, color, offsetX, offsetY) {
     const x = junction.x + offsetX;
     const y = junction.y + offsetY;
-    const left = x - CITY_SIZE * 0.78;
-    const right = x + CITY_SIZE * 0.78;
-    const top = y - CITY_SIZE * 1.34;
-    const bottom = y + CITY_SIZE * 0.68;
-    const battlementHeight = CITY_SIZE * 0.22;
-    const merlonWidth = CITY_SIZE * 0.24;
-    const merlonStep = CITY_SIZE * 0.53;
+    const padding = 2;
+    const left = x - CITY_SIZE * 0.55 - padding;
+    const right = x + CITY_SIZE * 0.64 + padding;
+    const top = y - CITY_SIZE * 1.18 * 0.85 - padding;
+    const bottom = y + CITY_SIZE * 0.45 * 0.85 + padding;
 
     ctx.save();
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'square';
-    ctx.beginPath();
-    ctx.moveTo(left, bottom);
-    ctx.lineTo(left, top + battlementHeight);
-    for (let merlon = 0; merlon < 3; merlon++) {
-        const merlonX = left + merlon * merlonStep;
-        ctx.lineTo(merlonX, top + battlementHeight);
-        ctx.lineTo(merlonX, top);
-        ctx.lineTo(merlonX + merlonWidth, top);
-        ctx.lineTo(merlonX + merlonWidth, top + battlementHeight);
-    }
-    ctx.lineTo(right, top + battlementHeight);
-    ctx.lineTo(right, bottom);
-    ctx.closePath();
-
-    ctx.strokeStyle = '#18242b';
-    ctx.lineWidth = 5;
-    ctx.stroke();
+    ctx.globalAlpha = 1;
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
+    ctx.lineWidth = 4;
+    ctx.strokeRect(left, top, right - left, bottom - top);
     ctx.restore();
 }
+
+const KNIGHT_RING_COLORS = {
+    '#d64545': '#ffffff',
+    '#000000': '#ffffff',
+    '#ffffff': '#000000',
+    '#218c63': '#ffffff',
+    '#f1c40f': '#000000',
+    '#8b5fbf': '#ffffff',
+    '#168e9a': '#000000'
+};
 
 function drawKnight(ctx, junction, color, offsetX, offsetY, level = 1, active = false) {
     const x = junction.x + offsetX;
     const y = junction.y + offsetY;
     const knightLevel = Math.max(1, Math.min(3, Number(level) || 1));
     const radius = 11 + (knightLevel - 1) * 4;
+    const ringColor = KNIGHT_RING_COLORS[color.toLowerCase()]
+        || (getContrastColor(color) === '#ffffff' ? '#ffffff' : '#000000');
 
     ctx.save();
+    ctx.globalAlpha = 1;
     if (active) {
         ctx.beginPath();
         ctx.arc(x, y, radius + 3, 0, Math.PI * 2);
@@ -538,16 +557,13 @@ function drawKnight(ctx, junction, color, offsetX, offsetY, level = 1, active = 
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fillStyle = color;
     ctx.fill();
-    ctx.strokeStyle = '#18242b';
+    ctx.strokeStyle = ringColor;
     ctx.lineWidth = 2;
-    ctx.stroke();
 
-    for (let ring = 1; ring < knightLevel; ring++) {
-        const ringRadius = radius * (ring === 1 ? 0.62 : 0.28);
+    for (let ring = 0; ring < knightLevel; ring++) {
+        const ringRadius = radius - ring * 4;
         ctx.beginPath();
         ctx.arc(x, y, ringRadius, 0, Math.PI * 2);
-        ctx.strokeStyle = '#fff8df';
-        ctx.lineWidth = 2;
         ctx.stroke();
     }
     ctx.restore();

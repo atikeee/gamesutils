@@ -80,11 +80,12 @@ function updateSetupControls() {
         section.classList.toggle('c2-setup-disabled', isSetup);
     });
     document.querySelectorAll('#player-tool-select .btn-tool').forEach(button => {
-        if (isSetup || setupControlsActive) {
-            button.disabled = isSetup && (setupPlacementPending || step.player !== PLAYER_ID || button.dataset.tool !== step.piece);
-            button.classList.toggle('selected', isSetup ? !button.disabled : button.dataset.tool === selectedPlayerTool);
-        }
+        button.disabled = Boolean(knightMenuToolbarState) || (isSetup
+            ? setupPlacementPending || step.player !== PLAYER_ID || button.dataset.tool !== step.piece
+            : !isMyActiveTurn());
+        button.classList.toggle('selected', !button.disabled && (isSetup || button.dataset.tool === selectedPlayerTool));
     });
+    if (!isSetup && !isMyActiveTurn()) selectedPlayerTool = null;
     setupControlsActive = isSetup;
     if (isSetup) {
         selectedPlayerTool = step.player === PLAYER_ID ? step.piece : null;
@@ -100,7 +101,7 @@ async function placeSetupPiece(mouseX, mouseY, threshold) {
     const step = getSetupAction();
     if (!step || setupPlacementPending) return;
     if (step.player !== PLAYER_ID) {
-        showMessage('Wait for your setup turn.', 'error');
+
         return;
     }
     const junction = step.piece === 'road' ? null : getClosestJunction(mouseX, mouseY, threshold);
@@ -200,7 +201,42 @@ async function moveBarbarianShip(direction) {
         const position = Math.max(0, Math.min(7, Number(state.barbarianShipPosition) || 0));
         const nextPosition = (position + (direction === 'forward' ? 1 : 7)) % BARBARIAN_TRACK_CIRCLE_CENTERS.length;
         state.barbarianShipPosition = nextPosition;
-        if (nextPosition === BARBARIAN_TRACK_CIRCLE_CENTERS.length - 1) {
+        if (nextPosition === BARBARIAN_TRACK_CIRCLE_CENTERS.length - 1 && direction === 'forward') {
+            let totalCities = 0;
+            const activeByPlayer = {};
+            ['player1', 'player2', 'player3', 'player4'].forEach(pid => {
+                const p = state[pid];
+                if (!p || !Array.isArray(p.structures)) return;
+                let strength = 0;
+                p.structures.forEach(s => {
+                    if (s.type === 'city') totalCities++;
+                    else if (s.type === 'knight' && s.active === true) {
+                        strength += Math.max(1, Math.min(3, Number(s.knightLevel) || 1));
+                    }
+                });
+                activeByPlayer[pid] = strength;
+            });
+            const totalActive = Object.values(activeByPlayer).reduce((a, b) => a + b, 0);
+            if (totalActive >= totalCities && totalActive > 0) {
+                const maxStr = Math.max(0, ...Object.values(activeByPlayer));
+                const leaders = Object.keys(activeByPlayer).filter(pid => activeByPlayer[pid] === maxStr && maxStr > 0);
+                if (leaders.length === 1) {
+                    const winnerId = leaders[0];
+                    const winner = state[winnerId];
+                    winner.victory_point = (Number(winner.victory_point) || 0) + 1;
+                    const awardLog = Array.isArray(state.vpAwardLog) ? state.vpAwardLog : [];
+                    awardLog.push({
+                        type: 'defender',
+                        playerId: winnerId,
+                        playerName: winner.playerName || winnerId
+                    });
+                    state.vpAwardLog = awardLog;
+                    socket.emit('catan2_game_action_log', {
+                        pid: winnerId,
+                        message: `defended Catan (${totalActive} vs ${totalCities}) and gained +1 VP!`
+                    });
+                }
+            }
             Object.entries(state).forEach(([playerId, player]) => {
                 if (!playerId.startsWith('player') || !player || !Array.isArray(player.structures)) return;
                 player.structures.forEach(structure => {
@@ -208,6 +244,7 @@ async function moveBarbarianShip(direction) {
                 });
             });
         }
+
         allPlayersData.barbarianShipPosition = nextPosition;
         updateBarbarianShipPosition();
         const saveResponse = await fetch('/catan2/save_play_state', {
@@ -267,6 +304,8 @@ const KNIGHT_LEVEL_NAMES = ['', 'basic', 'strong', 'mighty'];
 const INVENTOR_LOCKED_NUMBERS = new Set([2, 6, 8, 12]);
 let diplomatActive = false;
 let pendingDeserterLevel = null;
+let pendingDeserterActive = false;
+let deserterModalUpdateHook = null;
 let inventorFirstTile = null;
 let inventorRequestPending = false;
 let progressCardUndoPending = false;
@@ -275,13 +314,25 @@ function formatCardName(cardName) {
     return String(cardName).replaceAll('_', ' ').replace(/\b\w/g, character => character.toUpperCase());
 }
 
-function getOpponentChoices(includePlayer) {
+function getOpponentChoices(includePlayer, isSpyCard = false) {
     return Object.keys(allPlayersData)
         .filter(playerId => playerId.startsWith('player') && playerId !== PLAYER_ID && allPlayersData[playerId])
         .filter(isActiveCatanPlayer)
         .filter(playerId => includePlayer(allPlayersData[playerId]))
-        .map(playerId => ({ value: playerId, label: `${allPlayersData[playerId].playerName || playerId} (${Number(allPlayersData[playerId].score) || 0} VP)` }));
+        .map(playerId => {
+            const opponent = allPlayersData[playerId];
+            const name = opponent.playerName || playerId;
+            const vp = Number(opponent.score) || 0;
+            const progressCount = (opponent.citiesAndKnights?.progressCards || []).length;
+            
+            // Format: "Atiq 3 (4)" for Spy; otherwise standard "Atiq (3 VP)"
+            const label = isSpyCard 
+                ? `${name} ${vp} (${progressCount})` 
+                : `${name} (${vp} VP)`;
+            return { value: playerId, label: label };
+        });
 }
+
 
 function getProgressCardActionConfig(cardName) {
     const displayName = formatCardName(cardName);
@@ -325,11 +376,13 @@ function getProgressCardActionConfig(cardName) {
 
 
     if (cardName === 'spy') {
-        const choices = getOpponentChoices(() => true);
+        // Pass isSpyCard = true to trigger the "Name VP (Cards)" format
+        const choices = getOpponentChoices(() => true, true);
         return choices.length
             ? { title: displayName, message: 'Choose a player to see their Progress Cards.', choices }
-            : unavailable('No player has the same or more victory points than you.');
+            : unavailable('No opponents in the game.');
     }
+
     if (cardName === 'resource_monopoly') {
         return {
             title: displayName,
@@ -366,18 +419,43 @@ function getProgressCardActionConfig(cardName) {
         };
     }
     if (cardName === 'deserter') {
-        const counts = updatePlayerKnightLevelCounts(player);
-        const politics = Number(player.citiesAndKnights?.improvements?.politics) || 0;
-        const choices = [1, 2, 3].map(level => {
-            const levelName = KNIGHT_LEVEL_NAMES[level];
-            const reason = counts[levelName] >= 2 ? `Both ${levelName} knights are already on the board`
-                : level === 3 && politics < 3 ? 'Mighty knights require Politics level 3 or higher' : '';
-            return { value: level, label: `Level ${level} (${formatCardName(levelName)})`, disabled: Boolean(reason), title: reason };
-        });
-        return choices.some(choice => !choice.disabled)
-            ? { title: displayName, message: 'Choose the level of the free knight to place.', choices }
-            : unavailable('You have no knight available to place.');
+        const opponentsWithKnights = getOpponentChoices(opponent =>
+            (opponent.structures || []).some(structure => structure.type === 'knight')
+        );
+        if (opponentsWithKnights.length === 0) {
+            return {
+                title: displayName,
+                message: 'No opponent currently has a knight on the board.',
+                choices: [],
+                disabledPlay: true
+            };
+        }
+        return {
+            title: displayName,
+            message: 'Play Deserter, then verbally ask an opponent to remove one of their knights. You will place a free knight of the same level and activation.',
+            choices: []
+        };
     }
+        if (cardName === 'diplomat') {
+        const hasAnyOpenRoad = Object.keys(allPlayersData).some(pId =>
+            pId.startsWith('player') &&
+            (allPlayersData[pId]?.roads || []).some(r => isOpenRoad(r, pId))
+        );
+        if (!hasAnyOpenRoad) {
+            return {
+                title: displayName,
+                message: 'There are currently no open roads on the board.',
+                choices: [],
+                disabledPlay: true
+            };
+        }
+        return {
+            title: displayName,
+            message: 'Play Diplomat, then click any open road on the board (remove an opponent\'s open road, or move/delete your own open road).',
+            choices: []
+        };
+    }
+
     if (cardName === 'smith') {
         const levelCounts = updatePlayerKnightLevelCounts(player);
         const knights = (player?.structures || []).filter(structure => structure.type === 'knight');
@@ -441,9 +519,26 @@ function showProgressCardActionModal(config, cardName) {
     message.textContent = config.message;
     message.hidden = !config.message;
 
+    // Show card picture on the left and description on the right
+    const cardImage = document.getElementById('progressCardActionImage');
+    const modalBody = document.getElementById('progressCardModalBody');
+    if (cardImage) {
+        if (cardName) {
+            cardImage.src = resolveProgressCardImageUrl(cardName);
+            cardImage.alt = formatCardName(cardName);
+            cardImage.hidden = false;
+            modalBody?.classList.remove('no-card-image');
+        } else {
+            cardImage.src = '';
+            cardImage.hidden = true;
+            modalBody?.classList.add('no-card-image');
+        }
+    }
+
     const note = window.CATAN2_PROGRESS_CARD_NOTES?.[cardName] || '';
     notesDisplay.textContent = note;
     notesDisplay.hidden = !note;
+
 
     confirmButton.textContent = 'Play';
     confirmButton.disabled = Boolean(config.disabledPlay) || (config.choices && config.choices.length === 0);
@@ -548,7 +643,7 @@ function announceProgressCardPlay(playerId, cardName, detail, logMessage, target
         if (logMessage) socket.emit('catan2_game_action_log', { pid: playerId, message: logMessage });
     }
     socket.emit('catan2_progress_card_played', { pid: playerId, card: cardName, target: target || null });
-    showMessage(`${displayName} played.${detail ? ` ${detail}` : ''}`);
+    //showMessage(`${displayName} played.${detail ? ` ${detail}` : ''}`);
 }
 
 function removeOwnProgressCard(cardName) {
@@ -659,7 +754,7 @@ async function handleMonopolyProgressCard(choice, cardName) {
     }
 
     if (allPlayersData._currentTurnPlayerId !== PLAYER_ID) {
-        showMessage('Monopoly cards must be played on your turn.', 'error');
+
         return;
     }
 
@@ -709,8 +804,9 @@ async function handleBishopProgressCard() {
 
 async function handleDiplomatProgressCard() {
     diplomatActive = true;
-    await playSimpleProgressCard('diplomat', 'Click one of your roads to move it, or an opponent\'s road to remove it.');
+    showMessage("Click an open road to move or remove it. Click outside or press Escape to cancel.", "info");
 }
+
 
 async function handleWarlordProgressCard() {
     savePlayerStateToHistory();
@@ -827,44 +923,300 @@ async function handleEngineerProgressCard() {
     selectProgressCardBoardTool('wall', 'Engineer active: Click one of your cities without a wall to build a city wall for free.');
     await finishProgressCardPlay('engineer', 'Your next city wall is free.');
 }
-
 async function handleSpyProgressCard({ choice }) {
-    const opponent = allPlayersData[choice];
-    const opponentName = opponent?.playerName || choice;
+    const targetPlayerId = choice;
+    const opponent = allPlayersData[targetPlayerId];
+    const opponentName = opponent?.playerName || targetPlayerId;
     const opponentCards = opponent?.citiesAndKnights?.progressCards || [];
     const stealable = opponentCards
         .map((card, index) => ({ card, index }))
         .filter(({ card }) => !PROGRESS_CARD_PASSIVE_CARDS.has(card));
+
     if (stealable.length === 0) {
         showMessage(`${opponentName} has no Progress Cards you can take.`, 'error');
         return;
     }
-    const selection = await showProgressCardActionModal({
-        title: `${opponentName}'s Progress Cards`,
-        message: 'Choose 1 card to take. Victory point cards cannot be taken.',
-        choices: stealable.map(({ card, index }) => ({
-            value: index,
-            label: formatCardName(card),
-            image: resolveProgressCardImageUrl(card),
-            description: window.CATAN2_PROGRESS_CARD_NOTES?.[card] || 'No description available.'
-        })),
-        confirmLabel: 'Take card'
-    }, 'spy');
-    
-    if (!selection || selection.action !== 'play' || selection.choice === null) return;
 
+    // 🔒 RULE: Once opponent is chosen, Spy is COMMITTED immediately!
+    // Deduct Spy card from hand right now so the player cannot back out.
     savePlayerStateToHistory();
     removeOwnProgressCard('spy');
-    const [stolenCard] = opponentCards.splice(selection.choice, 1);
+    announceProgressCardPlay(PLAYER_ID, 'spy', `inspecting ${opponentName}'s hand`, `played spy on ${opponentName}`, opponentName);
+    updatePlayerUI();
+    await saveAllPlayerStatesToBackend(true);
+
+    const modal = document.getElementById('progressCardActionModal');
+    const title = document.getElementById('progressCardActionTitle');
+    const message = document.getElementById('progressCardActionMessage');
+    const choicesContainer = document.getElementById('progressCardActionChoices');
+    const notesDisplay = document.getElementById('progressCardActionNotes');
+    const confirmButton = document.getElementById('confirmProgressCardAction');
+    const dropButton = document.getElementById('dropProgressCardAction');
+    const cancelButton = document.getElementById('cancelProgressCardAction');
+    const cardImage = document.getElementById('progressCardActionImage');
+    const modalBody = document.getElementById('progressCardModalBody');
+
+    title.textContent = `${opponentName}'s Progress Cards`;
+    message.textContent = 'Select one card to take into your hand:';
+    message.hidden = false;
+
+    // Show Spy card artwork initially
+    if (cardImage) {
+        cardImage.src = resolveProgressCardImageUrl('spy');
+        cardImage.alt = 'Spy';
+        cardImage.hidden = false;
+        modalBody?.classList.remove('no-card-image');
+    }
+
+    if (notesDisplay) {
+        notesDisplay.textContent = 'Tap a card to inspect its description.';
+        notesDisplay.hidden = false;
+    }
+    choicesContainer.replaceChildren();
+
+    // 🔒 LOCKDOWN: Completely hide Cancel & Drop. The player MUST select a card and take it!
+    if (dropButton) dropButton.hidden = true;
+    if (cancelButton) cancelButton.hidden = true;
+    if (confirmButton) {
+        confirmButton.textContent = 'Take Card';
+        confirmButton.disabled = true; // Disabled until a card is tapped
+        confirmButton.hidden = false;
+    }
+
+    let chosenCardIndex = null;
+    let chosenCardName = null;
+
+    const selectedChoiceIndex = await new Promise(resolve => {
+        const buttons = stealable.map(({ card, index }) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'c2-progress-action-choice';
+
+            const image = document.createElement('img');
+            image.src = resolveProgressCardImageUrl(card);
+            image.alt = formatCardName(card);
+            button.appendChild(image);
+
+            const label = document.createElement('span');
+            label.textContent = formatCardName(card);
+            button.appendChild(label);
+
+            button.addEventListener('click', () => {
+                chosenCardIndex = index;
+                chosenCardName = card;
+                buttons.forEach(b => b.element.classList.toggle('selected', b.value === index));
+
+                // Preview the clicked card's artwork on the left
+                if (cardImage) {
+                    cardImage.src = resolveProgressCardImageUrl(card);
+                    cardImage.alt = formatCardName(card);
+                }
+
+                // Show detailed rule description on the right
+                if (notesDisplay) {
+                    notesDisplay.textContent = window.CATAN2_PROGRESS_CARD_NOTES?.[card] || 'No description available.';
+                }
+
+                // Unlock the "Take Card" button
+                if (confirmButton) confirmButton.disabled = false;
+            });
+
+            choicesContainer.appendChild(button);
+            return { element: button, value: index, card: card };
+        });
+
+        // Block clicking outside the modal from closing it
+        const blockBackdropClick = (e) => {
+            if (e.target === modal) {
+                e.stopPropagation();
+            }
+        };
+        modal.addEventListener('click', blockBackdropClick, true);
+
+        const onConfirmClick = () => {
+            if (chosenCardIndex !== null) {
+                modal.classList.add('hidden');
+                modal.removeEventListener('click', blockBackdropClick, true);
+                confirmButton.removeEventListener('click', onConfirmClick);
+                resolve(chosenCardIndex);
+            }
+        };
+
+        confirmButton.addEventListener('click', onConfirmClick);
+        modal.classList.remove('hidden');
+    });
+
+    // Restore standard button visibility for future modals
+    if (dropButton) dropButton.hidden = false;
+    if (cancelButton) cancelButton.hidden = false;
+
+    // Transfer the stolen card from opponent to active player
+    const [stolenCard] = opponentCards.splice(selectedChoiceIndex, 1);
     allPlayersData[PLAYER_ID].citiesAndKnights.progressCards.push(stolenCard);
-    await finishProgressCardPlay('spy', `You took ${formatCardName(stolenCard)} from ${opponentName}.`, `played spy on ${opponentName}`, opponentName);
 
+    // Save with allowOtherHandChange so opponent's card reduction is saved on server
+    allPlayersData._allowOtherHandChange = true;
+    await saveAllPlayerStatesToBackend(true);
+    updatePlayerUI();
+
+    showMessage(`You took ${formatCardName(stolenCard)} from ${opponentName}.`);
+    socket.emit('catan2_game_action_log', {
+        pid: PLAYER_ID,
+        message: `took a Progress Card from ${opponentName} with Spy`,
+        action: 'stole',
+        target_name: opponentName
+    });
 }
 
-function handleDeserterProgressCard({ choice }) {
-    pendingDeserterLevel = Number(choice);
-    selectProgressCardBoardTool('deserter', `Click an empty intersection on your road to place a free ${KNIGHT_LEVEL_NAMES[pendingDeserterLevel]} knight. Press Escape to cancel.`);
+function hasEmptyRoadIntersectionForKnight(playerId) {
+    return allJunctions.some(junction => {
+        if (!isJunctionOnPlayerRoad(playerId, junction)) return false;
+        return !Object.keys(allPlayersData).some(pId =>
+            pId.startsWith('player') &&
+            (allPlayersData[pId]?.structures || []).some(s => s.junction?.id === junction.id)
+        );
+    });
 }
+
+async function handleDeserterProgressCard() {
+    savePlayerStateToHistory();
+    removeOwnProgressCard('deserter');
+    allPlayersData._deserterWaiting = {
+        player: PLAYER_ID,
+        removedKnight: null
+    };
+    await finishProgressCardPlay('deserter', 'Waiting for opponent to remove a knight…', 'played deserter');
+    await openDeserterWaitingModal();
+}
+
+async function openDeserterWaitingModal() {
+    const modal = document.getElementById('progressCardActionModal');
+    const title = document.getElementById('progressCardActionTitle');
+    const message = document.getElementById('progressCardActionMessage');
+    const choicesContainer = document.getElementById('progressCardActionChoices');
+    const notesDisplay = document.getElementById('progressCardActionNotes');
+    const confirmButton = document.getElementById('confirmProgressCardAction');
+    const dropButton = document.getElementById('dropProgressCardAction');
+    const cancelButton = document.getElementById('cancelProgressCardAction');
+
+    if (dropButton) dropButton.hidden = true;
+    if (notesDisplay) notesDisplay.hidden = true;
+
+    return new Promise(resolve => {
+        const cleanup = () => {
+            deserterModalUpdateHook = null;
+            modal.classList.add('hidden');
+            confirmButton.removeEventListener('click', onConfirm);
+            cancelButton?.removeEventListener('click', onCancel);
+            if (dropButton) dropButton.hidden = false;
+            if (cancelButton) {
+                cancelButton.hidden = false;
+                cancelButton.textContent = 'Cancel';
+            }
+        };
+
+        const renderModalState = () => {
+            const waitingState = allPlayersData._deserterWaiting;
+            const removed = waitingState?.removedKnight;
+
+            choicesContainer.replaceChildren();
+
+            // State 1: Still waiting for opponent to remove a knight
+            if (!removed) {
+                title.textContent = 'Deserter — Waiting for Opponent';
+                message.textContent = 'Notify your opponent verbally to remove one of their knights. This window will update automatically when they remove it.';
+                message.hidden = false;
+                confirmButton.textContent = 'Waiting…';
+                confirmButton.disabled = true;
+                confirmButton.hidden = false;
+                if (cancelButton) {
+                    cancelButton.textContent = 'Close';
+                    cancelButton.hidden = false;
+                    cancelButton.disabled = false;
+                }
+                return;
+            }
+
+            // State 2: Opponent removed a knight! Check ONLY the 2-per-level limit and empty road intersection (Mighty allowed without Politics 3!)
+            const level = Math.max(1, Math.min(3, Number(removed.level) || 1));
+            const levelName = KNIGHT_LEVEL_NAMES[level];
+            const activeLabel = removed.active ? 'Active' : 'Inactive';
+            const player = allPlayersData[PLAYER_ID];
+            const counts = updatePlayerKnightLevelCounts(player);
+
+            const blockReason = counts[levelName] >= 2
+                ? `Cannot place: You already have both ${formatCardName(levelName)} (Level ${level}) knights on the board.`
+                : !hasEmptyRoadIntersectionForKnight(PLAYER_ID)
+                ? 'Cannot place: You have no empty intersection connected to your road.'
+                : '';
+
+            title.textContent = `Deserter — ${removed.ownerName || 'Opponent'} Removed a Knight`;
+            message.textContent = blockReason || `Click "Place Knight" to place your free ${activeLabel} Level ${level} (${formatCardName(levelName)}) knight on the board.`;
+            message.hidden = false;
+
+            const cardBtn = document.createElement('button');
+            cardBtn.type = 'button';
+            cardBtn.className = `c2-progress-action-choice ${blockReason ? '' : 'selected'}`.trim();
+            cardBtn.disabled = Boolean(blockReason);
+            if (blockReason) {
+                cardBtn.style.opacity = '0.45';
+                cardBtn.style.filter = 'grayscale(1)';
+                cardBtn.style.cursor = 'not-allowed';
+                cardBtn.title = blockReason;
+            }
+            const labelSpan = document.createElement('span');
+            labelSpan.textContent = `Level ${level} (${formatCardName(levelName)}) — ${activeLabel}`;
+            cardBtn.appendChild(labelSpan);
+            choicesContainer.appendChild(cardBtn);
+
+            if (blockReason) {
+                confirmButton.hidden = true;
+                if (cancelButton) {
+                    cancelButton.textContent = 'Close';
+                    cancelButton.hidden = false;
+                    cancelButton.disabled = false;
+                }
+            } else {
+                confirmButton.textContent = 'Place Knight';
+                confirmButton.disabled = false;
+                confirmButton.hidden = false;
+                if (cancelButton) cancelButton.hidden = true;
+            }
+        };
+
+        const onConfirm = () => {
+            const removed = allPlayersData._deserterWaiting?.removedKnight;
+            if (!removed) return;
+            const level = Math.max(1, minLevel(removed.level));
+            function minLevel(v) { return Math.min(3, Number(v) || 1); }
+            pendingDeserterLevel = level;
+            pendingDeserterActive = Boolean(removed.active);
+            const levelName = KNIGHT_LEVEL_NAMES[pendingDeserterLevel];
+            const activeText = pendingDeserterActive ? 'active' : 'inactive';
+            cleanup();
+            selectProgressCardBoardTool(
+                'deserter',
+                `Click an empty intersection on your road to place your free ${activeText} ${levelName} knight.`
+            );
+            resolve(true);
+        };
+
+        const onCancel = async () => {
+            allPlayersData._deserterWaiting = null;
+            cleanup();
+            await saveAllPlayerStatesToBackend(true);
+            resolve(false);
+        };
+
+        deserterModalUpdateHook = renderModalState;
+        confirmButton.addEventListener('click', onConfirm);
+        cancelButton?.addEventListener('click', onCancel);
+
+        renderModalState();
+        modal.classList.remove('hidden');
+    });
+}
+
 
 async function handleAlchemistProgressCard({ choice }) {
     try {
@@ -1060,7 +1412,7 @@ function updatePlayerCityWallCount(player) {
 }
 
 function setKnightMenuToolbarLock(locked) {
-    const toolbarButtons = [...document.querySelectorAll('#player-tool-select button')];
+    const toolbarButtons = [...document.querySelectorAll('#player-tool-select .btn-tool')];
     if (locked) {
         if (knightMenuToolbarState) return;
         knightMenuToolbarState = toolbarButtons.map(button => ({ button, disabled: button.disabled }));
@@ -1075,6 +1427,7 @@ function setKnightMenuToolbarLock(locked) {
         button.disabled = disabled;
     });
     knightMenuToolbarState = null;
+    updateSetupControls();
 }
 
 function openBoardPieceActionMenu(pieceType, piece, ownerId = PLAYER_ID) {
@@ -1101,26 +1454,25 @@ function openBoardPieceActionMenu(pieceType, piece, ownerId = PLAYER_ID) {
     message.textContent = isOpponentRoad
         ? 'Diplomat: remove this road and return it to its owner.'
         : pieceType === 'road'
-        ? 'Move it to a free edge or remove it from the board.'
+        ? 'Diplomat: move this road to a free edge connected to your road network.'
         : piece.hasWall ? 'Choose a city action.' : 'Convert this city to a house?';
+
     choices.replaceChildren();
 
     const actions = isOpponentRoad
         ? [{ value: 'remove', label: 'Remove road', icon: 'fa-trash' }]
         : pieceType === 'road'
-        ? [
-            { value: 'move', label: 'Move road', icon: 'fa-arrows-alt' },
-            { value: 'remove', label: 'Remove road', icon: 'fa-trash' }
-        ]
+        ? [{ value: 'move', label: 'Move road', icon: 'fa-arrows-alt' }] // 💡 ONLY SHOWS MOVE ROAD (No delete/remove button for player's own road!)
         : [{ value: 'house', label: 'Convert city to house', icon: 'fa-home' }];
+
     if (pieceType === 'city' && piece.hasWall) {
         actions.push({ value: 'remove-wall', label: 'Remove wall', icon: 'fa-minus' });
     }
-    appendBoardPieceActionButtons(choices, actions);
+    appendBoardPieceActionButtons(choices, actions, pieceType === 'road' || pieceType === 'opponent-road');
     document.getElementById('boardPieceActionModal').classList.remove('hidden');
 }
 
-function appendBoardPieceActionButtons(choices, actions) {
+function appendBoardPieceActionButtons(choices, actions, omitCancelButton = false) {
     actions.forEach(action => {
         const button = document.createElement('button');
         button.type = 'button';
@@ -1134,6 +1486,9 @@ function appendBoardPieceActionButtons(choices, actions) {
         button.appendChild(icon);
         choices.appendChild(button);
     });
+
+    if (omitCancelButton) return;
+
     const cancelButton = document.createElement('button');
     cancelButton.type = 'button';
     cancelButton.id = 'cancelBoardPieceAction';
@@ -1147,9 +1502,11 @@ function appendBoardPieceActionButtons(choices, actions) {
     choices.appendChild(cancelButton);
 }
 
+
 function closeBoardPieceActionMenu() {
     document.getElementById('boardPieceActionModal').classList.add('hidden');
     selectedBoardPieceAction = null;
+    diplomatActive = false;
     setKnightMenuToolbarLock(false);
 }
 
@@ -1179,6 +1536,8 @@ async function applyBoardPieceAction(action) {
         if (!diplomatActive || roadIndex < 0) return closeBoardPieceActionMenu();
         savePlayerStateToHistory();
         ownerRoads.splice(roadIndex, 1);
+        // Only deduct the card when the action is actually confirmed!
+        removeOwnProgressCard('diplomat');
         diplomatActive = false;
         updateLongestRoadHolder();
     } else if (pieceType === 'road' && action === 'remove') {
@@ -1186,8 +1545,13 @@ async function applyBoardPieceAction(action) {
         if (roadIndex < 0) return closeBoardPieceActionMenu();
         savePlayerStateToHistory();
         player.roads.splice(roadIndex, 1);
-        diplomatActive = false;
+        // If removed via Diplomat, deduct the card now
+        if (diplomatActive) {
+            removeOwnProgressCard('diplomat');
+            diplomatActive = false;
+        }
         updateLongestRoadHolder();
+
     } else if (pieceType === 'city' && action === 'house') {
         if (!(player.structures || []).includes(piece)) return closeBoardPieceActionMenu();
         savePlayerStateToHistory();
@@ -1267,16 +1631,22 @@ function openKnightActionMenu(knight) {
     moveButton.title = activationWait ? 'Wait until your next turn after activating this knight'
         : knight.active ? 'Choose a destination on one of your roads' : 'Activate this knight before moving it';
     moveButton.setAttribute('aria-label', moveButton.title);
+        const isTurn = typeof isMyActiveTurn === 'function' ? isMyActiveTurn() : (allPlayersData._gameStarted !== false && allPlayersData._currentTurnPlayerId === PLAYER_ID && allPlayersData._turnPhase !== 'setup');
     const robberNearby = isRobberAdjacentToJunction(knight.junction);
     attackButton.disabled = !canKnightTakeAction(knight) || !robberNearby;
     attackButton.title = activationWait ? 'Wait until your next turn after activating this knight' : !knight.active
         ? 'Activate this knight before attacking'
         : robberNearby ? 'Move the robber from an adjacent hex' : 'No robber in an adjacent hex';
     attackButton.setAttribute('aria-label', attackButton.title);
-    activateButton.disabled = Boolean(knight.active);
-    activateButton.title = knight.active ? 'This knight is already active' : 'Activate this knight for 1 grain';
+
+    // Disable activation if already active OR if it is not your turn
+    activateButton.disabled = Boolean(knight.active) || !isTurn;
+    activateButton.title = knight.active ? 'This knight is already active'
+        : !isTurn ? 'Knights can only be activated on your own turn'
+        : 'Activate this knight for 1 grain';
     activateButton.setAttribute('aria-label', activateButton.title);
     document.getElementById('knightActionModal').classList.remove('hidden');
+
 }
 
 async function applyKnightAction(action) {
@@ -1320,9 +1690,14 @@ async function applyKnightAction(action) {
             actionMessage = `paid rock and sheep to level up a knight to ${['', 'basic', 'strong', 'mighty'][knight.knightLevel]}`;
         }
     } 
-    else if (action === 'activate') { // <-- Added the closing curly brace '}' right before this line!
+    else if (action === 'activate') {
+        if (typeof isMyActiveTurn === 'function' && !isMyActiveTurn()) {
+            showMessage('You can only activate knights on your own turn.', 'error');
+            return;
+        }
         if (knight.active) return;
         const grainIndex = player.hand.indexOf('hay');
+
         if (grainIndex < 0) {
             showMessage('You need 1 grain to activate this knight.', 'error');
             return;
@@ -1356,8 +1731,11 @@ async function applyKnightAction(action) {
     updatePlayerUI();
     await saveAllPlayerStatesToBackend();
 }
-
 async function upgradeProgressBook(track) {
+    if (typeof isMyActiveTurn === 'function' && !isMyActiveTurn()) {
+        showMessage('You can only upgrade city improvements on your own turn.', 'error');
+        return;
+    }
     if (!Object.hasOwn(PROGRESS_BOOK_COMMODITIES, track)) return;
 
     const player = allPlayersData[PLAYER_ID];
@@ -1368,8 +1746,30 @@ async function upgradeProgressBook(track) {
         showMessage(`${track[0].toUpperCase()}${track.slice(1)} is already at the maximum level.`, 'error');
         return;
     }
+
+    const nextLevel = currentLevel + 1;
+    if (!allPlayersData.metropolisOwners) {
+        allPlayersData.metropolisOwners = { trade: null, politics: null, science: null };
+    }
+
+    // Count player's cities and currently owned metropolises
+    const playerCityCount = (player.structures || []).filter(s => s.type === 'city').length;
+    const currentMetroOwner = allPlayersData.metropolisOwners[track] || null;
+    const alreadyOwnsThisMetro = currentMetroOwner === PLAYER_ID;
+    const ownedMetroCount = getPlayerMetropolisCount(PLAYER_ID);
+
+    // Official Rule: To upgrade to Level 4+ (or claim a new Metropolis), player must have an available City (metropolises <= cities)
+    if (nextLevel >= 4 && !alreadyOwnsThisMetro && ownedMetroCount >= playerCityCount) {
+        showMessage(
+            playerCityCount === 0
+                ? `You need at least 1 city on the board to upgrade ${track} to level ${nextLevel} (for a Metropolis).`
+                : `All ${playerCityCount} of your cities already have a Metropolis. Build another city before upgrading ${track} to level ${nextLevel}.`,
+            'error'
+        );
+        return;
+    }
+
     const commodity = PROGRESS_BOOK_COMMODITIES[track];
-    //const hasCraneDiscount = allPlayersData._craneActivePlayerId === PLAYER_ID;
     const hasCraneDiscount = player.citiesAndKnights?.craneActive === true || allPlayersData._craneActivePlayerId === PLAYER_ID;
     const baseCost = currentLevel + 1;
     const cost = hasCraneDiscount ? Math.max(0, baseCost - 1) : baseCost;
@@ -1387,7 +1787,7 @@ async function upgradeProgressBook(track) {
         const cardIdx = hand.indexOf(commodity);
         if (cardIdx >= 0) hand.splice(cardIdx, 1);
     }
-    improvements[track] = currentLevel + 1;
+    improvements[track] = nextLevel;
 
     // Single-use: consume the Crane discount
     if (hasCraneDiscount) {
@@ -1395,21 +1795,61 @@ async function upgradeProgressBook(track) {
         player.citiesAndKnights.craneActive = false;
     }
 
+    // 🏛️ Automatic Metropolis Allocation:
+    // - Level 4: claims unowned Metropolis
+    // - Level 5: steals Metropolis from a Level 4 holder (changes at most once at Level 5)
+    // - Must satisfy: new total metropolises for this player <= player's city count
+    const currentOwnerLevel = currentMetroOwner
+        ? (Number(allPlayersData[currentMetroOwner]?.citiesAndKnights?.improvements?.[track]) || 0)
+        : 0;
+    const newOwnedMetroCountIfAwarded = alreadyOwnsThisMetro ? ownedMetroCount : ownedMetroCount + 1;
+    const hasCityForMetropolis = newOwnedMetroCountIfAwarded <= playerCityCount;
+
+    let awardedMetropolis = false;
+    if (hasCityForMetropolis) {
+        if (nextLevel === 4 && !currentMetroOwner) {
+            allPlayersData.metropolisOwners[track] = PLAYER_ID;
+            awardedMetropolis = true;
+        } else if (nextLevel === 5 && currentMetroOwner !== PLAYER_ID && currentOwnerLevel < 5) {
+            allPlayersData.metropolisOwners[track] = PLAYER_ID;
+            awardedMetropolis = true;
+        }
+    }
+
+    const trackTitle = `${track[0].toUpperCase()}${track.slice(1)}`;
+    if (awardedMetropolis) {
+        const awardLog = Array.isArray(allPlayersData.vpAwardLog) ? allPlayersData.vpAwardLog : [];
+        awardLog.push({
+            type: 'metropolis',
+            track: trackTitle,
+            playerName: player.playerName,
+            previousOwnerName: currentMetroOwner ? allPlayersData[currentMetroOwner]?.playerName : null
+        });
+        allPlayersData.vpAwardLog = awardLog;
+    }
+
+    const metroSuffix = awardedMetropolis ? ` and claimed the ${trackTitle} Metropolis (+2 VP)!` : '.';
     const upgradeMessage = hasCraneDiscount
-        ? `${track[0].toUpperCase()}${track.slice(1)} upgraded to level ${improvements[track]} with Crane discount (-1 ${commodity}).`
-        : `${track[0].toUpperCase()}${track.slice(1)} upgraded to level ${improvements[track]}.`;
+        ? `${trackTitle} upgraded to level ${nextLevel} with Crane discount (-1 ${commodity})${metroSuffix}`
+        : `${trackTitle} upgraded to level ${nextLevel}${metroSuffix}`;
 
     showMessage(upgradeMessage);
     socket.emit('catan2_game_action_log', {
         pid: PLAYER_ID,
         message: hasCraneDiscount
-            ? `upgraded ${track} to level ${improvements[track]} using Crane (-1 ${commodity})`
-            : `upgraded ${track} to level ${improvements[track]}`
+            ? `upgraded ${track} to level ${nextLevel} using Crane (-1 ${commodity})`
+            : `upgraded ${track} to level ${nextLevel}`
     });
+    if (awardedMetropolis) {
+        socket.emit('catan2_game_action_log', {
+            pid: PLAYER_ID,
+            message: `claimed the ${trackTitle} Metropolis (+2 VP)`
+        });
+    }
     updatePlayerUI();
-    await saveAllPlayerStatesToBackend();
-
+    await saveAllPlayerStatesToBackend(true);
 }
+
 
 let selectedProgressBookTrack = null;
 
@@ -1418,7 +1858,18 @@ function closeProgressBookActionMenu() {
     selectedProgressBookTrack = null;
 }
 
+function isMyActiveTurn() {
+    return isPlayerPage &&
+           allPlayersData._gameStarted !== false &&
+           allPlayersData._currentTurnPlayerId === PLAYER_ID &&
+           allPlayersData._turnPhase !== 'setup';
+}
+
 function openProgressBookActionMenu(track) {
+    if (!isMyActiveTurn()) {
+        showMessage('You can only upgrade city improvements on your own turn.', 'error');
+        return;
+    }
     if (!Object.hasOwn(PROGRESS_BOOK_COMMODITIES, track)) return;
     const level = allPlayersData[PLAYER_ID].citiesAndKnights.improvements[track];
     const upgradeButton = document.getElementById('confirmProgressBookUpgrade');
@@ -1428,6 +1879,7 @@ function openProgressBookActionMenu(track) {
     document.getElementById('progressBookActionModal').classList.remove('hidden');
     (upgradeButton.disabled ? document.getElementById('cancelProgressBookUpgrade') : upgradeButton).focus();
 }
+
 
 Object.keys(allPlayersData).filter(playerId => playerId.startsWith('player')).forEach(playerId => {
     allPlayersData[playerId].citiesAndKnights = normalizeCitiesAndKnightsState(allPlayersData[playerId].citiesAndKnights);
@@ -1808,12 +2260,13 @@ function savePlayerStateToHistory() {
     allPlayersData._undoStack = undoStack;
     updateUndoButton();
 }
-
 function canPlayerUndoLastAction() {
     if (!isPlayerPage || setupPlacementPending || inventorRequestPending || progressCardUndoPending) return false;
     if (allPlayersData._turnPhase === 'setup' || allPlayersData._setupUndoOpen) {
         return getSetupUndoAction()?.player === PLAYER_ID;
     }
+    const dbUndoCount = Number(allPlayersData._playerUndoCount) || 0;
+    if (dbUndoCount > 0) return true;
     const stack = Array.isArray(allPlayersData._undoStack) ? allPlayersData._undoStack : [];
     const latest = stack.at(-1);
     const owner = latest?.player || latest?.state?._currentTurnPlayerId;
@@ -1832,14 +2285,19 @@ function updateUndoButton() {
         button.setAttribute('aria-disabled', String(!canUndo));
         return;
     }
-    const undoCount = Array.isArray(allPlayersData._undoStack) ? allPlayersData._undoStack.length : 0;
+    const dbUndoCount = Number(allPlayersData._playerUndoCount) || 0;
+    const stackCount = Array.isArray(allPlayersData._undoStack) ? allPlayersData._undoStack.length : 0;
+    const undoCount = Math.max(dbUndoCount, stackCount);
     const canUndo = canPlayerUndoLastAction();
     button.disabled = !canUndo;
-    button.title = canUndo ? `Undo last action (${undoCount} available)` : 'Undo unavailable';
+    button.title = canUndo ? `Undo your last action (${undoCount} available this turn)` : 'Undo unavailable';
     button.setAttribute('aria-disabled', String(!canUndo));
 }
 
+
 let turnRequestPending = false;
+let endTurnTimerInterval = null;
+let endTurnRemainingSeconds = 0;
 
 function updateGameStartUI() {
     const gameStarted = allPlayersData._gameStarted !== false;
@@ -1857,7 +2315,7 @@ function updateGameStartUI() {
         if (assignedColor) {
             document.body.classList.add('has-player-color');
             document.body.style.setProperty('--player-color', assignedColor);
-            document.body.style.setProperty('--player-color-text', assignedColor === '#F1C40F' ? '#1a1a1a' : '#ffffff');
+            document.body.style.setProperty('--player-color-text', ['#F1C40F', '#FFFFFF'].includes(assignedColor.toUpperCase()) ? '#1a1a1a' : '#ffffff');
             document.querySelector('.player-color-picker')?.remove();
         }
     }
@@ -1897,24 +2355,43 @@ function updateRollButton() {
         currentPlayerLabel.hidden = !currentPlayerId;
     }
     const colorsReady = allPlayersData._colorsReady !== false;
+        const isCoolingDown = isMyTurn && !isSetup && allPlayersData._turnRolled === true && endTurnRemainingSeconds > 0;
+
     const state = !isMyTurn ? 'waiting'
         : turnRequestPending ? 'busy'
         : isSetup ? 'setup'
+        : isCoolingDown ? 'cooldown'
         : allPlayersData._turnRolled === true ? 'end'
         : colorsReady ? 'roll' : 'waiting';
-    button.dataset.state = state;
-    button.querySelector('i').className = `fas ${state === 'setup' ? 'fa-hammer' : state === 'end' ? 'fa-check' : state === 'busy' ? 'fa-spinner fa-spin' : 'fa-dice'}`;
+
+        button.dataset.state = state;
+    const iconEl = button.querySelector('i');
+    
+    if (state === 'cooldown') {
+        // 💡 Render the countdown number directly inside the button circle!
+        button.textContent = endTurnRemainingSeconds;
+    } else {
+        // Restore standard FontAwesome icons for other turn states
+        button.innerHTML = '<i class="fas"></i>';
+        const newIcon = button.querySelector('i');
+        if (newIcon) {
+            newIcon.className = `fas ${state === 'setup' ? 'fa-hammer' : state === 'end' ? 'fa-check' : state === 'busy' ? 'fa-spinner fa-spin' : 'fa-dice'}`;
+        }
+    }
+
+
     button.title = {
         waiting: !gameStarted ? 'Waiting for the game to start'
             : isMyTurn ? 'Waiting for every player to choose a color' : `Not your turn. Waiting for ${currentPlayerName} to finish`,
         busy: 'Please wait…',
         roll: 'Roll dice',
         setup: `Place a free ${getSetupAction()?.piece || 'setup piece'}`,
+        cooldown: `Wait ${endTurnRemainingSeconds}s before ending your turn`,
         end: isSetup ? 'Finish your setup turn' : 'End your turn'
     }[state];
     button.setAttribute('aria-label', button.title);
-    button.disabled = ['waiting', 'busy', 'setup'].includes(state);
-    button.setAttribute('aria-disabled', String(button.disabled));
+    button.disabled = ['waiting', 'busy', 'setup', 'cooldown'].includes(state);
+
 }
 
 async function onTurnButtonClick() {
@@ -2057,13 +2534,41 @@ async function undoPlayerLastAction() {
         }
         return;
     }
-    if (!isPlayerPage || allPlayersData._currentTurnPlayerId !== PLAYER_ID) return;
+        if (!isPlayerPage) return;
     const undoStack = Array.isArray(allPlayersData._undoStack) ? allPlayersData._undoStack : [];
-    if (!isPlayerPage || undoStack.length === 0) {
-        showMessage('No actions to undo since the last dice roll.', 'error');
+
+    // Use per-player isolated SQLite undo first if available!
+    if ((Number(allPlayersData._playerUndoCount) || 0) > 0 && !undoStack.at(-1)?.serverUndo) {
+        progressCardUndoPending = true;
+        updateUndoButton();
+        try {
+            const response = await fetch('/catan2/undo_action', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ player_id: PLAYER_ID })
+            });
+            const result = await response.json();
+            if (!response.ok || result.status !== 'success') {
+                throw new Error(result.message || 'Could not undo action.');
+            }
+            await refreshCatanState();
+            showMessage(result.message || 'Undid your last action.');
+        } catch (error) {
+            await refreshCatanState();
+            showMessage(error.message, 'error');
+        } finally {
+            progressCardUndoPending = false;
+            updateUndoButton();
+        }
+        return;
+    }
+
+    if (allPlayersData._currentTurnPlayerId !== PLAYER_ID || undoStack.length === 0) {
+        showMessage('No actions to undo in this turn.', 'error');
         updateUndoButton();
         return;
     }
+
 
     if (undoStack[undoStack.length - 1]?.serverUndo) {
         progressCardUndoPending = true;
@@ -2277,7 +2782,7 @@ async function loadBoardTilesFromBackend() {
         if (result.status === 'success' && result.board_state) {
             boardTiles = result.board_state.boardTiles;
             if (builderHistoryStack.length === 0) saveBuilderState();
-            if (!isGamePage) showMessage('Board tiles loaded successfully!');
+            //if (!isGamePage) showMessage('Board tiles loaded successfully!');
         } else {
             //showMessage((result.message || "No saved board tiles found.") + ' Displaying default board tiles.', 'info');
             boardTiles = [
@@ -2370,7 +2875,9 @@ async function saveAllPlayerStatesToBackend(forceSave = false) {
 
 async function loadAllPlayerStatesFromBackend() {
     try {
-        const response = await fetch('/catan2/load_play_state', { cache: 'no-store' });
+        const query = isPlayerPage && PLAYER_ID ? `?player_id=${encodeURIComponent(PLAYER_ID)}` : '';
+        const response = await fetch(`/catan2/load_play_state${query}`, { cache: 'no-store' });
+
         
         const result = await response.json();
         if (result.status === 'success' && result.play_state) {
@@ -2394,10 +2901,22 @@ async function loadAllPlayerStatesFromBackend() {
             }
             allPlayersData['robber']=loadedStates['robber'] || {q:100,r:100};
             allPlayersData.merchant = loadedStates.merchant || { q: 100, r: 100, owner: null };
-            allPlayersData._undoStack = Array.isArray(loadedStates._undoStack) ? loadedStates._undoStack.slice(-3) : [];
+            allPlayersData._undoStack = Array.isArray(loadedStates._undoStack) ? loadedStates._undoStack.slice(-10) : [];
+            allPlayersData._playerUndoCount = Number(loadedStates._playerUndoCount) || 0;
+
             allPlayersData._turnOrder = Array.isArray(loadedStates._turnOrder) ? loadedStates._turnOrder : [];
             allPlayersData._currentTurnPlayerId = loadedStates._currentTurnPlayerId || allPlayersData._turnOrder[0] || null;
             allPlayersData._inventorSelection = loadedStates._inventorSelection || null;
+            allPlayersData._deserterWaiting = loadedStates._deserterWaiting || null;
+            allPlayersData._knightsWon = loadedStates._knightsWon === true;
+            allPlayersData._drawnProgressCardPlayers = Array.isArray(loadedStates._drawnProgressCardPlayers)
+                ? loadedStates._drawnProgressCardPlayers
+                : [];
+
+            if (typeof deserterModalUpdateHook === 'function') {
+                deserterModalUpdateHook();
+            }
+
             if (isPlayerPage) {
                 const selection = allPlayersData._inventorSelection;
                 if (selection?.player === PLAYER_ID && allPlayersData._currentTurnPlayerId === PLAYER_ID) {
@@ -2422,9 +2941,7 @@ async function loadAllPlayerStatesFromBackend() {
             allPlayersData._robberMoveAvailable = loadedStates._robberMoveAvailable === true;
             allPlayersData._robberMovePlayerId = loadedStates._robberMovePlayerId || null;
             allPlayersData._pendingDiscards = loadedStates._pendingDiscards || {};
-            if (isPlayerPage && allPlayersData._pendingDiscards[PLAYER_ID]) {
-                showMessage('A seven was rolled. Select one or more hand cards and drop them before the robber can move.');
-            }
+
             allPlayersData.lastDiceRoll = loadedStates.lastDiceRoll || null;
             if (!diceRollInProgress) diceHighlightVisible = Boolean(loadedStates.lastDiceRoll);
             allPlayersData.vpAwardLog = Array.isArray(loadedStates.vpAwardLog) ? loadedStates.vpAwardLog : [];
@@ -2641,7 +3158,6 @@ function hasAdjacentSettlement(junction) {
         );
     });
 }
-
 function isJunctionOnPlayerRoad(playerId, junction) {
     return (allPlayersData[playerId].roads || []).some(({ edge }) => {
         if (!edge) return false;
@@ -2649,6 +3165,40 @@ function isJunctionOnPlayerRoad(playerId, junction) {
         const endId = `${Math.round(edge.x2)},${Math.round(edge.y2)}`;
         return startId === junction.id || endId === junction.id;
     });
+}
+
+function isOpenRoad(road, ownerId) {
+    const edge = getBoardRoadEdge(road, allEdges) || road?.edge;
+    if (!edge) return false;
+    const startId = `${Math.round(edge.x1)},${Math.round(edge.y1)}`;
+    const endId = `${Math.round(edge.x2)},${Math.round(edge.y2)}`;
+    const roadEdgeId = edge.id || [startId, endId].sort().join('-');
+
+    const isEndpointFree = (junctionId) => {
+        // 1. Any settlement, city, or knight at this intersection closes this end
+        const hasPieceAtJunction = Object.keys(allPlayersData).some(pId =>
+            pId.startsWith('player') &&
+            (allPlayersData[pId]?.structures || []).some(s => s.junction?.id === junctionId)
+        );
+        if (hasPieceAtJunction) return false;
+
+        // 2. Another road owned by the same player at this intersection closes this end
+        const hasAnotherOwnerRoad = (allPlayersData[ownerId]?.roads || []).some(otherRoad => {
+            const otherEdge = getBoardRoadEdge(otherRoad, allEdges) || otherRoad?.edge;
+            if (!otherEdge) return false;
+            const oStart = `${Math.round(otherEdge.x1)},${Math.round(otherEdge.y1)}`;
+            const oEnd = `${Math.round(otherEdge.x2)},${Math.round(otherEdge.y2)}`;
+            const oId = otherEdge.id || [oStart, oEnd].sort().join('-');
+            if (oId === roadEdgeId) return false;
+            return oStart === junctionId || oEnd === junctionId;
+        });
+        if (hasAnotherOwnerRoad) return false;
+
+        return true;
+    };
+
+    // A road is "open" if at least one of its two endpoints is completely free
+    return isEndpointFree(startId) || isEndpointFree(endId);
 }
 
 function getTilesAdjacentToJunction(junction) {
@@ -2748,6 +3298,10 @@ async function chooseRobberVictim(tile) {
         : 'No eligible opponents adjacent to this hex.';
     message.hidden = false;
     if (notesDisplay) notesDisplay.hidden = true;
+    const cardImage = document.getElementById('progressCardActionImage');
+    if (cardImage) cardImage.hidden = true;
+    document.getElementById('progressCardModalBody')?.classList.add('no-card-image');
+
 
     // Hide extra modal footer buttons for true 1-click selection
     if (confirmButton) confirmButton.hidden = true;
@@ -3004,15 +3558,19 @@ canvas.addEventListener('click', async (event) => {
             savePlayerStateToHistory();
             movingRoad.edge = targetEdge;
             selectedRoadToMove = null;
-            diplomatActive = false;
+            if (diplomatActive) {
+                removeOwnProgressCard('diplomat');
+                diplomatActive = false;
+            }
             setKnightMenuToolbarLock(false);
             updateLongestRoadHolder();
-            showMessage('Road moved.');
-            socket.emit('catan2_game_action_log', { pid: PLAYER_ID, message: 'moved a road' });
+            showMessage('Road moved with Diplomat.');
+            socket.emit('catan2_game_action_log', { pid: PLAYER_ID, message: 'moved a road with Diplomat' });
             drawBoard();
             updatePlayerUI();
             await saveAllPlayerStatesToBackend();
             return;
+
         }
 
         if (selectedKnightToMove) {
@@ -3095,18 +3653,39 @@ canvas.addEventListener('click', async (event) => {
                 return;
             }
             if (!levelName || updatePlayerKnightLevelCounts(player)[levelName] >= 2) {
-                showMessage(`No ${levelName || ''} knight is available to place.`, 'error');
+                showMessage(`Both ${levelName || ''} knights are already on the board.`, 'error');
                 return;
             }
             savePlayerStateToHistory();
-            player.structures.push({ type: 'knight', knightLevel: pendingDeserterLevel, active: false, junction: clickedJunction, owner: PLAYER_ID });
+            const isActiveKnight = Boolean(pendingDeserterActive);
+            player.structures.push({
+                type: 'knight',
+                knightLevel: pendingDeserterLevel,
+                active: isActiveKnight,
+                activatedThisTurn: isActiveKnight,
+                junction: clickedJunction,
+                owner: PLAYER_ID
+            });
             updatePlayerKnightLevelCounts(player);
-            removeOwnProgressCard('deserter');
+            allPlayersData._deserterWaiting = null;
             selectedPlayerTool = null;
             pendingDeserterLevel = null;
-            await finishProgressCardPlay('deserter', `Free ${levelName} knight placed.`, `placed a free ${levelName} knight with Deserter`, `${levelName} knight`);
+            pendingDeserterActive = false;
+
+            const activeLabel = isActiveKnight ? 'active ' : '';
+            socket.emit('catan2_game_action_log', {
+                pid: PLAYER_ID,
+                message: `placed a free ${activeLabel}${levelName} knight with Deserter`,
+                piece: 'knight',
+                action: 'placed'
+            });
+            drawBoard();
+            updatePlayerUI();
+            await saveAllPlayerStatesToBackend(true);
+            showMessage(`Free ${activeLabel}${levelName} knight placed!`);
             return;
         }
+
 
         const clickedKnight = clickedJunction
             ? (allPlayersData[PLAYER_ID].structures || []).find(structure =>
@@ -3134,28 +3713,34 @@ canvas.addEventListener('click', async (event) => {
             return;
         }
 
-        const clickedEdge = getClosestEdge(mouseX, mouseY, 10, true);
-        const clickedRoad = clickedEdge
-            ? (allPlayersData[PLAYER_ID].roads || []).find(road => road.edge?.id === clickedEdge.id)
-            : null;
-        if (clickedRoad && selectedPlayerTool !== 'merchant') {
-            selectedPlayerTool = null;
-            document.querySelectorAll('#player-tool-select .btn-tool').forEach(button => button.classList.remove('selected'));
-            openBoardPieceActionMenu('road', clickedRoad);
-            return;
-        }
+        const clickedEdge = getClosestEdge(mouseX, mouseY, 14, true);
         if (diplomatActive && clickedEdge && selectedPlayerTool !== 'merchant') {
-            const ownerId = Object.keys(allPlayersData).find(playerId =>
-                playerId.startsWith('player') && playerId !== PLAYER_ID
-                && (allPlayersData[playerId].roads || []).some(road => road.edge?.id === clickedEdge.id)
+            // Find if any player owns a road on this clicked edge
+            const roadOwnerId = Object.keys(allPlayersData).find(playerId =>
+                playerId.startsWith('player')
+                && (allPlayersData[playerId].roads || []).some(road => (getBoardRoadEdge(road, allEdges)?.id || road.edge?.id) === clickedEdge.id)
             );
-            if (ownerId) {
-                selectedPlayerTool = null;
-                document.querySelectorAll('#player-tool-select .btn-tool').forEach(button => button.classList.remove('selected'));
-                openBoardPieceActionMenu('opponent-road', allPlayersData[ownerId].roads.find(road => road.edge?.id === clickedEdge.id), ownerId);
+            if (!roadOwnerId) return;
+
+            const targetRoad = (allPlayersData[roadOwnerId].roads || []).find(
+                road => (getBoardRoadEdge(road, allEdges)?.id || road.edge?.id) === clickedEdge.id
+            );
+
+            // Clicking a closed road does nothing! Only open roads are interactive.
+            if (!targetRoad || !isOpenRoad(targetRoad, roadOwnerId)) {
                 return;
             }
+
+            selectedPlayerTool = null;
+            document.querySelectorAll('#player-tool-select .btn-tool').forEach(button => button.classList.remove('selected'));
+            if (roadOwnerId === PLAYER_ID) {
+                openBoardPieceActionMenu('road', targetRoad, PLAYER_ID);
+            } else {
+                openBoardPieceActionMenu('opponent-road', targetRoad, roadOwnerId);
+            }
+            return;
         }
+
     }
 
     let actionSuccessful = false;
@@ -3498,12 +4083,14 @@ if (isPlayerPage) {
 
     const knightActionModal = document.getElementById('knightActionModal');
     knightActionModal.addEventListener('click', async event => {
-        if (event.target.id === 'cancelKnightAction' || event.target === knightActionModal) {
+        // Clicking outside the modal content closes it cleanly
+        if (event.target === knightActionModal || event.target.closest('#cancelKnightAction')) {
             knightActionModal.classList.add('hidden');
             selectedKnightActionTarget = null;
             setKnightMenuToolbarLock(false);
             return;
         }
+
 
         const actionButton = event.target.closest('[data-knight-action]');
         if (!actionButton || actionButton.disabled) return;
@@ -3568,10 +4155,17 @@ if (isPlayerPage) {
         }
         if (selectedRoadToMove) {
             selectedRoadToMove = null;
+            diplomatActive = false;
             setKnightMenuToolbarLock(false);
-            showMessage('Road move cancelled.');
+            showMessage('Road move cancelled. Diplomat card remains in your hand.');
             return;
         }
+        if (diplomatActive) {
+            diplomatActive = false;
+            showMessage('Diplomat cancelled. Card remains in your hand.');
+            return;
+        }
+
         if (!selectedKnightToMove) return;
         selectedKnightToMove = null;
         setKnightMenuToolbarLock(false);
@@ -3606,6 +4200,23 @@ if (isPlayerPage) {
         selectedPlayerTool = target.dataset.tool;
         if (toolMessages[selectedPlayerTool]) showMessage(toolMessages[selectedPlayerTool]);
     });
+
+    const playerStatsModal = document.getElementById('playerStatsModal');
+    if (playerStatsModal) {
+        playerStatsModal.addEventListener('click', (event) => {
+            // Clicking on the backdrop closes the modal
+            if (event.target === playerStatsModal) {
+                closePlayerStatsModal();
+            }
+        });
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && !playerStatsModal.classList.contains('hidden')) {
+                closePlayerStatsModal();
+            }
+        });
+    }
+
+
 
 
 
@@ -3685,21 +4296,64 @@ if (isPlayerPage) {
                 updatePlayerUI();
                 await saveAllPlayerStatesToBackend();
                 openProgressCardDeckChoices();
-                showMessage('Progress card discarded. Choose a deck to draw from.');
+
             });
             discardProgressCardList.appendChild(discardButton);
         });
         discardProgressCardModal.classList.remove('hidden');
     }
 
-    progressCardButton.addEventListener('click', () => {
-        const progressCards = allPlayersData[PLAYER_ID].citiesAndKnights.progressCards;
+    progressCardButton.addEventListener('click', async () => {
+        const player = allPlayersData[PLAYER_ID];
+        const progressCards = player?.citiesAndKnights?.progressCards || [];
+        
+        // 1. Discard flow if hand is full
         if (progressCards.length >= 4) {
             openProgressCardDiscardChoices();
             return;
         }
-        openProgressCardDeckChoices();
+
+        // 2. Identify active rolled deck based on event die
+        const lastRoll = allPlayersData.lastDiceRoll;
+        const eventDie = lastRoll?.event_die;
+        const eventToTrack = {
+            'yellow_city': 'trade',
+            'blue_city': 'politics',
+            'green_city': 'science'
+        };
+        const activeTrack = eventToTrack[eventDie];
+
+        // If Catan was defended and you are entitled to a card choice
+        if (eventDie === 'black_ship' && allPlayersData._knightsWon === true) {
+            openProgressCardDeckChoices(); // Automatically opens the 3-colored deck popup choices!
+            return;
+        }
+
+        if (!activeTrack) return;
+
+                // 3. Draw card automatically from the rolled category
+        try {
+            progressCardButton.disabled = true; // Prevent rapid double-clicks
+            const response = await fetch('/catan2/progress_card/draw', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ player_id: PLAYER_ID, deck: activeTrack })
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                progressCardButton.disabled = false;
+                throw new Error(result.message || 'Could not draw progress card.');
+            }
+            await loadAllPlayerStatesFromBackend();
+            updatePlayerUI();
+            updateCitiesAndKnightsTracker(); // Immediately dims and disables the button for this player
+
+
+        } catch (err) {
+            showMessage(err.message || 'Error drawing progress card.', 'error');
+        }
     });
+
 
     document.querySelectorAll('[data-progress-track]').forEach(deckButton => {
         deckButton.addEventListener('click', async () => {
@@ -4023,8 +4677,122 @@ function updatePlayerUI() {
         updateRobberToolAvailability();
         updateCitiesAndKnightsTracker();
         updateSetupControls();
-        
+        renderPlayerStatsModal();
 }
+
+window.openPlayerStatsModal = function(event) {
+    if (event) event.stopPropagation();
+    console.log('[DEBUG] openPlayerStatsModal clicked');
+    renderPlayerStatsModal();
+    const modal = document.getElementById('playerStatsModal');
+    if (modal) {
+        modal.classList.remove('hidden');
+    }
+};
+
+window.closePlayerStatsModal = function() {
+    const modal = document.getElementById('playerStatsModal');
+    if (modal) {
+        modal.classList.add('hidden');
+    }
+};
+
+function renderPlayerStatsModal() {
+    if (!isPlayerPage) return;
+    const modal = document.getElementById('playerStatsModal');
+    if (!modal) return;
+
+    const seatPlayerIds = ['player1', 'player2', 'player3', 'player4'];
+    const registeredOrder = Array.isArray(allPlayersData._turnOrder)
+        ? allPlayersData._turnOrder.filter(id => seatPlayerIds.includes(id))
+        : [];
+    const playerIds = [...new Set([...registeredOrder, ...seatPlayerIds])];
+
+    playerIds.forEach((playerId, index) => {
+        const player = allPlayersData[playerId];
+        const active = isActiveCatanPlayer(playerId);
+
+        const nameTh = modal.querySelector(`[data-pstats-col="${index}"]`);
+        const scrTd = modal.querySelector(`[data-pstats-cell="${index}-scr"]`);
+        const cdsTd = modal.querySelector(`[data-pstats-cell="${index}-cds"]`);
+        const kntTd = modal.querySelector(`[data-pstats-cell="${index}-knt"]`);
+        const vpTd = modal.querySelector(`[data-pstats-cell="${index}-vp"]`);
+        const lvlTd = modal.querySelector(`[data-pstats-cell="${index}-lvl"]`);
+        const mtTd = modal.querySelector(`[data-pstats-cell="${index}-mt"]`);
+        const cells = [nameTh, scrTd, cdsTd, kntTd, vpTd, lvlTd, mtTd].filter(Boolean);
+
+        if (!active || !player) {
+            cells.forEach(cell => {
+                cell.hidden = true;
+                cell.textContent = '';
+            });
+            return;
+        }
+
+        cells.forEach(cell => { cell.hidden = false; });
+
+        // 1. Player Name (with Longest Road icon if held)
+        if (nameTh) {
+            const rawName = String(player.playerName || playerId).trim();
+            nameTh.textContent = rawName.charAt(0).toUpperCase() + rawName.slice(1);
+            const pColor = window.CATAN_PLAYER_COLORS?.[playerId] || PLAYER_COLORS[playerId];
+            if (pColor) {
+                nameTh.style.color = pColor;
+                nameTh.style.textShadow = '-1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 1px 1px 0 #fff';
+            }
+            if (player.longestroad) {
+                const roadIcon = document.createElement('i');
+                roadIcon.className = 'fas fa-road';
+                roadIcon.style.marginLeft = '3px';
+                nameTh.appendChild(roadIcon);
+            }
+        }
+
+        // 2. Scr (Score)
+        if (scrTd) scrTd.textContent = Number(player.score) || 0;
+
+        // 3. Cds (Hand Cards - Progress Cards, e.g. 5-3)
+        if (cdsTd) {
+            const handCount = (player.hand || []).length;
+            const progCount = (player.citiesAndKnights?.progressCards || []).length;
+            cdsTd.textContent = `${handCount}-${progCount}`;
+        }
+
+        // 4. Knt (Total Knight Strength (Active Strength), e.g. 4(4))
+        if (kntTd) {
+            const knights = (player.structures || []).filter(s => s.type === 'knight');
+            const kStr = k => Math.max(1, Math.min(3, Number(k.knightLevel) || 1));
+            const totalStr = knights.reduce((sum, k) => sum + kStr(k), 0);
+            const activeStr = knights.reduce((sum, k) => sum + (k.active === true ? kStr(k) : 0), 0);
+            kntTd.textContent = `${totalStr}(${activeStr})`;
+        }
+
+        // 5. VP (Victory Points)
+        if (vpTd) vpTd.textContent = getPlayerVictoryPoints(player);
+
+        // 6. LVL (Trade-Politics-Science levels, e.g. 331)
+        if (lvlTd) {
+            const imp = player.citiesAndKnights?.improvements || {};
+            lvlTd.textContent = ['trade', 'politics', 'science']
+                .map(t => Math.min(5, Math.max(0, Number(imp[t]) || 0)))
+                .join('');
+        }
+
+        // 7. MT (Metropolis count, e.g. 1)
+        if (mtTd) mtTd.textContent = getPlayerMetropolisCount(playerId);
+    });
+
+    // 8. Barbarian Position (BB -7 .. BB 0)
+    const bbFooter = document.getElementById('playerStatsBarbarianFooter');
+    const bbText = document.getElementById('playerStatsBarbarianText');
+    if (bbFooter && bbText) {
+        const pos = Math.max(0, Math.min(7, Number(allPlayersData.barbarianShipPosition) || 0));
+        const relativePos = 7 - pos; // 0 -> -7, 5 -> -2, 7 -> 0
+        bbText.textContent = relativePos === 0 ? ' 0 (Attack!)' : `${relativePos}`;
+        bbFooter.classList.toggle('is-attack', relativePos === 0);
+    }
+}
+
 
 function resolveProgressCardImageUrl(cardName) {
     const card = String(cardName || '').trim();
@@ -4156,7 +4924,48 @@ function updateCitiesAndKnightsTracker() {
     }
     const progressCardCount = document.getElementById('progressCardCount');
     if (progressCardCount) progressCardCount.textContent = String(state.progressCards.length);
+    const lastRoll = allPlayersData.lastDiceRoll;
+    const eventDie = lastRoll?.event_die;
+    const gameActive = allPlayersData._gameStarted !== false &&
+                       allPlayersData._turnPhase !== 'setup' &&
+                       allPlayersData._turnRolled === true; 
+
+
+    const eventToTrack = {
+        'yellow_city': 'trade',
+        'blue_city': 'politics',
+        'green_city': 'science'
+    };
+    const activeTrack = eventToTrack[eventDie];
+    const knightsWonAndNoVPAwarded = eventDie === 'black_ship' && allPlayersData._knightsWon === true;
+
+    // Check if this player has already drawn for this roll
+    const drawnList = Array.isArray(allPlayersData._drawnProgressCardPlayers) ? allPlayersData._drawnProgressCardPlayers : [];
+    const alreadyDrawn = drawnList.includes(PLAYER_ID);
+
+    if (gameActive && (activeTrack || knightsWonAndNoVPAwarded)) {
+        progressCardButton.style.display = 'block';
+        progressCardButton.disabled = alreadyDrawn;
+        progressCardButton.style.opacity = alreadyDrawn ? '0.45' : '1';
+        progressCardButton.style.cursor = alreadyDrawn ? 'not-allowed' : 'pointer';
+
+        if (activeTrack) {
+            progressCardButton.style.backgroundImage = `url('/static/images/catan/progressbook/${activeTrack}_b.webp')`;
+            progressCardButton.title = alreadyDrawn
+                ? `Already drawn a ${activeTrack} progress card this turn`
+                : `Draw free ${activeTrack} progress card`;
+        } else {
+            progressCardButton.style.backgroundImage = "url('/static/images/catan/dev_card.webp')";
+            progressCardButton.title = alreadyDrawn
+                ? 'Already drawn your progress card this turn'
+                : 'Catan defended: Choose any progress card!';
+        }
+    } else {
+        progressCardButton.style.display = 'none';
+        progressCardButton.style.backgroundImage = 'none';
+    }
 }
+
 async function activateProgressCard(cardIndex) {
     if (allPlayersData._turnPhase === 'setup') return;
 
@@ -4173,36 +4982,37 @@ async function activateProgressCard(cardIndex) {
         return;
     }
 
-    // 2️⃣ DROP: Immediately drop the card from hand without taking any action
+    // 2️⃣ DROP: Immediately drop the card from hand via atomic SQLite transaction
     if (result.action === 'drop') {
-        savePlayerStateToHistory();
-
-        // Remove the card from player hand safely
-        const targetIndex = progressCards.indexOf(cardName);
-        if (cardIndex >= 0 && cardIndex < progressCards.length && progressCards[cardIndex] === cardName) {
-            progressCards.splice(cardIndex, 1);
-        } else {
-            // Fallback: remove one instance of this card if index shifted
-            const targetIndex = progressCards.indexOf(cardName);
-            if (targetIndex >= 0) progressCards.splice(targetIndex, 1);
-        }
-
-        // Reset any pending deserter tool state if active
         if (cardName === 'deserter') {
             pendingDeserterLevel = null;
+            pendingDeserterActive = false;
             if (selectedPlayerTool === 'deserter') selectedPlayerTool = null;
         }
-        updatePlayerUI();
-        await saveAllPlayerStatesToBackend(true);
-
-        socket.emit('catan2_game_action_log', {
-            pid: PLAYER_ID,
-            message: `dropped ${formatCardName(cardName)}`,
-            action: 'progress_drop'
-        });
-        showMessage(`Dropped ${formatCardName(cardName)}.`);
+        try {
+            const response = await fetch('/catan2/hand_transaction', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'drop_progress_card',
+                    player_id: PLAYER_ID,
+                    target_id: cardIndex,
+                    cards: [cardName]
+                })
+            });
+            const dropResult = await response.json();
+            if (!response.ok || dropResult.status !== 'success') {
+                throw new Error(dropResult.message || 'Could not drop progress card.');
+            }
+            await loadAllPlayerStatesFromBackend();
+            updatePlayerUI();
+            showMessage(`Dropped ${formatCardName(cardName)}.`);
+        } catch (err) {
+            showMessage(err.message || 'Error dropping progress card.', 'error');
+        }
         return;
     }
+
 
     // 3️⃣ PLAY: Card action is executed
     // Special case for Victory Point cards (Printer, Constitution, victory_point)
@@ -4692,7 +5502,7 @@ socket.on('catan2_roll_rejected', data => {
     if (data.current_player) allPlayersData._currentTurnPlayerId = data.current_player;
     allPlayersData._turnRolled = data.turn_rolled === true;
     clearTurnRequestPending();
-    showMessage(data.message || 'It is not your turn to roll.', 'error');
+
 });
 
 socket.on('catan2_end_turn_rejected', data => {
@@ -4702,6 +5512,11 @@ socket.on('catan2_end_turn_rejected', data => {
     showMessage(data.message || 'You cannot end the turn right now.', 'error');
 });
 socket.on('catan2_turn_ended_broadcast', data => {
+    if (endTurnTimerInterval) {
+        clearInterval(endTurnTimerInterval);
+        endTurnTimerInterval = null;
+    }
+    endTurnRemainingSeconds = 0;
     allPlayersData._currentTurnPlayerId = data?.current_player || null;
     allPlayersData._turnRolled = data?.turn_rolled === true;
     allPlayersData._turnPhase = data?.phase || allPlayersData._turnPhase;
@@ -4711,7 +5526,7 @@ socket.on('catan2_turn_ended_broadcast', data => {
     allPlayersData._freeRoadsPlayerId = null;
     allPlayersData._undoStack = [];
     allPlayersData._pendingDiscards = {};
-
+    allPlayersData.lastDiceRoll = null;
     // Clear active card states and discounts for the ending turn
     allPlayersData._craneActivePlayerId = null;
     allPlayersData._medicineActivePlayerId = null;
@@ -4736,15 +5551,11 @@ socket.on('catan2_turn_ended_broadcast', data => {
     updateRobberToolAvailability();
     renderGameScoreboard();
 
-    if (isPlayerPage && data?.current_player === PLAYER_ID) {
-        showMessage(allPlayersData._turnPhase === 'setup'
-            ? 'Your setup turn. Place your pieces, then tap the tick.'
-            : 'Your turn. Roll the dice.');
-    } else if (isPlayerPage && data?.previous_player === PLAYER_ID) {
-        showMessage(`Turn passed to ${allPlayersData[data.current_player]?.playerName || 'the next player'}.`);
-    }
+    
     document.querySelectorAll('[data-progress-book]').forEach(btn => btn.classList.remove('c2-book-highlight'));
+    updateCitiesAndKnightsTracker(); // Immediately hides progress card button on all screens!
 });
+
 
 socket.on('catan2_roll_dice_broadcast', (data) => {
     const dice = Array.isArray(data?.dice) && data.dice.length === 2
@@ -4755,11 +5566,26 @@ socket.on('catan2_roll_dice_broadcast', (data) => {
         ? data.event_die
         : getRandomCitiesAndKnightsEventFace();
     if (data.current_player) allPlayersData._currentTurnPlayerId = data.current_player;
+    allPlayersData._knightsWon = data?.knights_won === true;
     lastRobberSelfPromptKey = null;
     diceHighlightVisible = false;
     diceResultDismissedForRoll = false;
     allPlayersData._turnRolled = true;
     allPlayersData._robberMoveAvailable = data?.robber_move_available === true;
+    if (allPlayersData._turnPhase !== 'setup') {
+        if (endTurnTimerInterval) clearInterval(endTurnTimerInterval);
+        endTurnRemainingSeconds = 15;
+        updateRollButton();
+        endTurnTimerInterval = setInterval(() => {
+            endTurnRemainingSeconds--;
+            if (endTurnRemainingSeconds <= 0) {
+                clearInterval(endTurnTimerInterval);
+                endTurnTimerInterval = null;
+                endTurnRemainingSeconds = 0;
+            }
+            updateRollButton();
+        }, 1000);
+    }
     allPlayersData._robberMovePlayerId = data?.robber_move_player || null;
     allPlayersData._pendingDiscards = data?.pending_discards || {};
     allPlayersData.lastDiceRoll = {
@@ -4767,18 +5593,22 @@ socket.on('catan2_roll_dice_broadcast', (data) => {
         player_name: shortPlayerName(data.player_name || allPlayersData[data.current_player]?.playerName)
     };
     clearTurnRequestPending();
+        allPlayersData._drawnProgressCardPlayers = [];
+    clearTurnRequestPending();
     updateRobberToolAvailability();
     renderGameScoreboard();
     showSharedDiceRoll(dice, eventFace, data?.alchemist === true);
     drawBoard();
     updateEventDieBookHighlight();
+    updateCitiesAndKnightsTracker(); // Updates deck button on ALL screens in real time!
 });
 
 let progressCardPopupTimeout = null;
-
 function hideProgressCardPopup() {
     const popup = document.getElementById('progressCardPopup');
-    if (popup) popup.hidden = true;
+    if (popup) {
+        popup.style.display = 'none';
+    }
     window.clearTimeout(progressCardPopupTimeout);
     progressCardPopupTimeout = null;
 }
@@ -4787,16 +5617,36 @@ socket.on('catan2_progress_card_played_broadcast', data => {
     const popup = document.getElementById('progressCardPopup');
     if (!isGamePage || !popup || typeof data?.card !== 'string') return;
     if (!isActiveCatanPlayer(data.pid)) return;
-    const cardLabel = data.card.replaceAll('_', ' ').replace(/\b\w/g, character => character.toUpperCase());
+
+    const card = data.card;
+    const cardLabel = card.replaceAll('_', ' ').replace(/\b\w/g, character => character.toUpperCase());
     const playerName = allPlayersData[data.pid]?.playerName || data.pid;
-    document.getElementById('progressCardPopupPlayer').textContent = data.target ? `${playerName} > ${data.target}` : playerName;
+    
+    const playerText = data.target 
+        ? `${playerName} > ${data.target}` 
+        : `${playerName} played`;
+
+    // 1. Set values in the centered overlay
+    document.getElementById('progressCardPopupPlayer').textContent = playerText;
     document.getElementById('progressCardPopupName').textContent = cardLabel;
+    
+    // Resolve and set card description text
+    const descText = window.CATAN2_PROGRESS_CARD_NOTES?.[card] || 'Resolve its effect manually.';
+    document.getElementById('progressCardPopupDescription').textContent = descText;
+
+    // Set card image
     const image = document.getElementById('progressCardPopupImage');
-    image.src = resolveProgressCardImageUrl(data.card);
-    image.alt = cardLabel;
-    popup.hidden = false;
+    if (image) {
+        image.src = resolveProgressCardImageUrl(card);
+        image.alt = cardLabel;
+    }
+
+    // 2. Display as a full flex-centered modal overlay
+    popup.style.display = 'flex';
+
+    // 3. Set a strict 10-second (10000ms) auto-hide timer!
     window.clearTimeout(progressCardPopupTimeout);
-    progressCardPopupTimeout = window.setTimeout(hideProgressCardPopup, 15000);
+    progressCardPopupTimeout = window.setTimeout(hideProgressCardPopup, 10000);
 });
 
 if (isGamePage) {
@@ -5324,6 +6174,87 @@ if (awardTitleButton) {
         });
     });
 }
+const openDistributeProgressModalBtn = document.getElementById('openDistributeProgressModalBtn');
+const distributeProgressModal = document.getElementById('distributeProgressModal');
+if (openDistributeProgressModalBtn && distributeProgressModal) {
+    const closeDistributeModal = () => {
+        distributeProgressModal.classList.add('hidden');
+    };
+
+    const syncDistributeModalPlayers = () => {
+        ['player1', 'player2', 'player3', 'player4'].forEach(pid => {
+            const row = distributeProgressModal.querySelector(`[data-distribute-player-row="${pid}"]`);
+            const nameSpan = distributeProgressModal.querySelector(`[data-distribute-player-name="${pid}"]`);
+            const checkbox = row?.querySelector('input[type="checkbox"]');
+            const active = isActiveCatanPlayer(pid);
+            if (row) row.hidden = !active;
+            if (checkbox) {
+                checkbox.checked = false;
+                checkbox.disabled = !active;
+            }
+            if (nameSpan && active) {
+                const p = allPlayersData[pid];
+                const progCount = (p?.citiesAndKnights?.progressCards || []).length;
+                nameSpan.textContent = `${p.playerName} (${progCount})`;
+            }
+        });
+    };
+
+    openDistributeProgressModalBtn.addEventListener('click', () => {
+        syncDistributeModalPlayers();
+        distributeProgressModal.classList.remove('hidden');
+    });
+
+    document.getElementById('cancelDistributeProgressBtn')?.addEventListener('click', closeDistributeModal);
+    distributeProgressModal.addEventListener('click', event => {
+        if (event.target === distributeProgressModal) closeDistributeModal();
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !distributeProgressModal.classList.contains('hidden')) {
+            closeDistributeModal();
+        }
+    });
+
+    document.getElementById('confirmDistributeProgressBtn')?.addEventListener('click', async () => {
+        const selectedDeck = distributeProgressModal.querySelector('input[name="distribute_deck"]:checked')?.value;
+        const selectedPlayers = [...distributeProgressModal.querySelectorAll('input[name="distribute_player"]:checked')]
+            .map(input => input.value);
+
+        if (!selectedDeck) {
+            showMessage('Select a progress deck first.', 'error');
+            return;
+        }
+        if (selectedPlayers.length === 0) {
+            showMessage('Select at least one player.', 'error');
+            return;
+        }
+
+        const confirmBtn = document.getElementById('confirmDistributeProgressBtn');
+        confirmBtn.disabled = true;
+        try {
+            const response = await fetch('/catan2/progress_card/distribute', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    deck: selectedDeck,
+                    player_ids: selectedPlayers
+                })
+            });
+            const result = await response.json();
+            if (!response.ok || result.status !== 'success') {
+                throw new Error(result.message || 'Could not distribute progress cards.');
+            }
+            closeDistributeModal();
+            await loadAllStatesFromBackend();
+            showMessage(result.message || 'Progress card(s) distributed.');
+        } catch (error) {
+            showMessage(error.message, 'error');
+        } finally {
+            confirmBtn.disabled = false;
+        }
+    });
+}
+
 async function onCatanPlayerPageLoad() {
     await refreshCatanState();
     const registeredName = shortPlayerName(window.PLAYER_NAME);
@@ -5415,6 +6346,8 @@ function updateEventDieBookHighlight() {
     if (!isPlayerPage) return;
 
     const eventFace = allPlayersData.lastDiceRoll?.event_die;
+    const redDie = allPlayersData.lastDiceRoll?.dice?.[0];
+    const improvements = allPlayersData[PLAYER_ID]?.citiesAndKnights?.improvements || {};
     
     const eventToTrack = {
         'yellow_city': 'trade',
@@ -5425,8 +6358,11 @@ function updateEventDieBookHighlight() {
     const targetTrack = eventToTrack[eventFace] || null;
 
     document.querySelectorAll('[data-progress-book]').forEach(button => {
-        const matches = Boolean(targetTrack && button.dataset.progressBook === targetTrack);
+        const level = Math.min(5, Math.max(0, Number(improvements[button.dataset.progressBook]) || 0));
+        const matches = Boolean(targetTrack && button.dataset.progressBook === targetTrack
+            && level > 0 && Number.isInteger(redDie) && redDie >= 1 && redDie <= level + 1);
         button.classList.toggle('c2-book-highlight', matches);
+        button.style.opacity = matches ? '1' : '0.45';
     });
 }
 

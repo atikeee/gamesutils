@@ -2639,17 +2639,32 @@ function renderGameScoreboard() {
         const row = scoreboardBody.querySelector(`[data-player-id="${playerId}"]`);
         if (!row || !player) return;
 
-        row.cells[0].textContent = player.playerName;
+        // 1. Capitalize player name
+        const rawName = String(player.playerName || '').trim();
+        const capitalizedName = rawName ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : `Player ${playerId.replace('player', '')}`;
+        row.cells[0].textContent = capitalizedName;
+
         row.cells[1].textContent = player.score;
         row.cells[2].textContent = player.hand.length;
         row.cells[3].textContent = Number(player.knightplayed) || 0;
         row.cells[4].textContent = player.devCards.length;
         row.cells[5].textContent = Number(player.victory_point) || 0;
+
+        // 2. Color entire row with player color + contrasting outline
+        const playerColor = window.CATAN_PLAYER_COLORS?.[playerId] || PLAYER_COLORS[playerId] || '';
+        if (playerColor) {
+            row.style.color = playerColor;
+            row.style.fontWeight = '700';
+            // Contrasting shadow/outline for high readability on any background
+            row.style.textShadow = '0 0 1px #fff, 0 1px 2px rgba(0, 0, 0, 0.45)';
+        }
+
         const inactive = /^player/i.test(player.playerName.trim());
         row.classList.toggle('unregistered-player', inactive);
         scoreboardBody.appendChild(row);
         if (!inactive) activeIds.push(playerId);
     });
+
 
     const roadSelect = document.getElementById('longestRoadSelect');
     if (roadSelect && document.activeElement !== roadSelect) {
