@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Atiq's {{ media_label }} Player</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/mm.css') }}?v=9">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mm.css') }}?v=13">
     <!-- Google Cast SDK -->
     {% if media_source != 'local' %}
     <script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
@@ -13,13 +13,15 @@
 <body>
     <div class="mm-container" id="appContainer" data-page="{{ page }}" data-total-pages="{{ total_pages }}" data-playlist="{{ selected_playlist }}"
             data-playlist-options='{{ all_playlists | tojson }}' data-category-options='{{ all_categories | tojson }}'
-            data-source-type="{{ media_source }}" data-api-base="{{ api_base }}">
+            data-source-type="{{ media_source }}" data-api-base="{{ api_base }}" data-database="{{ media_kind or 'youtube' }}">
         <!-- Main Two-Column View -->
         <div class="mm-main-layout">
             <!-- Left Side: Active Player & Control Bar -->
             <div class="player-column">
                 <header class="mm-header">
                     <div class="media-filter-row">
+                        <button class="icon-btn" id="startTvBtn" type="button" title="Wake TV and launch FunHub" aria-label="Wake TV and launch FunHub"><i data-lucide="power" aria-hidden="true">&#9211;</i></button>
+                        <button class="icon-btn" id="tvModeBtn" type="button" title="Switch to TV playback" aria-label="Switch to TV playback" aria-pressed="false" {% if not videos %}disabled{% endif %}><i data-lucide="tv" aria-hidden="true">TV</i></button>
                         <select id="playlistFilterSelect" class="playlist-select" aria-label="Playlist">
                             {% for pl in all_playlists %}
                                 <option value="{{ pl }}" {% if selected_playlist == pl %}selected{% endif %}>{{ pl }}</option>
@@ -47,7 +49,6 @@
                         </form>
                     </div>
                     <div class="tag-filter-bar">
-                        <span class="tag-filter-title">Tags</span>
                         {% if all_tags %}
                             {% for t in all_tags %}
                                 {% set is_selected = t.name in selected_tags %}
@@ -66,6 +67,7 @@
                         {% endif %}
                     </div>
                 </header>
+                <p id="playbackStatus" role="status" aria-live="polite"></p>
                 {% if videos %}
                     {% set initial_vid = videos[0] %}
                     <div class="active-video-container" id="activeVideoCard" data-source-type="{{ media_source }}"
@@ -132,7 +134,6 @@
 
                                 <!-- Tag Manager with Predictive Autocomplete from Playlist -->
                                 <div class="video-tag-manager">
-                                    <span class="meta-label">Tags:</span>
                                     <div class="video-tags-list" id="activeTagList">
                                         {% if initial_vid.tag_list %}
                                             {% for tag in initial_vid.tag_list.split(',') %}
@@ -152,6 +153,7 @@
                                 </div>
                                 <div class="chapter-editor-wrap">
                                     <button type="button" class="chapter-edit-toggle" id="youtubeChapterToggle" aria-controls="youtubeChapterForm" aria-expanded="false">Chapters</button>
+                                    <button type="button" class="icon-btn" id="addCurrentChapterBtn" title="Add chapter at current position" aria-label="Add chapter at current position">+</button>
                                     <form class="chapter-editor" id="youtubeChapterForm" aria-label="Edit chapter timestamps" hidden>
                                         <input id="youtubeChapterInput" name="chapter" type="text" aria-label="Chapter timestamps" value="{{ initial_vid.chapter or '' }}" placeholder="0 1:05 1:05:10" autocomplete="off" maxlength="4096">
                                         <button class="icon-btn" type="submit" id="youtubeChapterSave" title="Save chapters" aria-label="Save chapters">&#10003;</button>
@@ -346,9 +348,10 @@
             </div>
         </form>
     </dialog>
-    <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     {% endif %}
+    <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
     <script src="{{ url_for('static', filename='js/mm_common.js') }}?v=2"></script>
-    <script src="{{ url_for('static', filename='js/mm_youtube.js') }}?v=8"></script>
+    <script src="{{ url_for('static', filename='js/mm_youtube.js') }}?v=9"></script>
 </body>
 </html>

@@ -59,6 +59,7 @@
         const nextPage = document.getElementById('nextPage');
         const pageIndicator = document.getElementById('pageIndicator');
         const pageNumbers = document.getElementById('pageNumbers');
+        const downloadMediaButton = document.getElementById('downloadMediaBtn');
         const editMediaButton = document.getElementById('editMediaBtn');
         const addChapterButton = document.getElementById('addChapter');
         const trashMediaButton = document.getElementById('trashMediaBtn');
@@ -243,6 +244,7 @@
                 document.getElementById(id).disabled = !hasMedia;
             });
             const playingKey = hasMedia ? `${state.database_name}:${state.media_id}` : '';
+            downloadMediaButton.disabled = !hasMedia || selectedDatabase !== 'youtube' || state.database_name !== 'youtube';
             editMediaButton.disabled = !hasMedia || state.database_name !== selectedDatabase;
             trashMediaButton.disabled = !hasMedia || state.database_name !== selectedDatabase;
             addChapterButton.disabled = addingChapter || !hasMedia || state.database_name !== selectedDatabase;
@@ -585,6 +587,8 @@
             }
             if (!choice) return;
             selectedDatabase = choice.database;
+            downloadMediaButton.hidden = selectedDatabase !== 'youtube';
+            downloadMediaButton.disabled = selectedDatabase !== 'youtube' || !state?.media_id || state.database_name !== 'youtube';
             viewReady = false;
             mediaAccessToken = choice.access_token || null;
             databaseButton.querySelector('span').textContent = { youtube: 'YouTube', mov: 'Movie', vdo: 'VDO', x: 'X' }[selectedDatabase];
@@ -606,6 +610,75 @@
         playlistSelect.addEventListener('change', () => { artistSelect.value = ''; selectedTags.clear(); page = 1; loadLibrary(); });
         categorySelect.addEventListener('change', () => { artistSelect.value = ''; selectedTags.clear(); page = 1; loadLibrary(); });
         artistSelect.addEventListener('change', () => { selectedTags.clear(); page = 1; loadLibrary(); });
+
+        const downloadDialog = document.getElementById('downloadMediaDialog');
+        const downloadForm = document.getElementById('downloadMediaForm');
+        const downloadStatus = document.getElementById('downloadMediaStatus');
+        const downloadCancel = document.getElementById('downloadMediaCancel');
+        const downloadAudio = document.getElementById('downloadMediaAudio');
+        const downloadVideo = document.getElementById('downloadMediaVideo');
+        let downloading = false;
+        let downloadId = null;
+
+        function finishDownload() {
+            downloading = false;
+            downloadAudio.disabled = false;
+            downloadVideo.disabled = false;
+            downloadCancel.textContent = 'Cancel';
+            downloadForm.removeAttribute('aria-busy');
+        }
+
+        downloadMediaButton.addEventListener('click', () => {
+            if (!downloading) {
+                if (selectedDatabase !== 'youtube' || state?.database_name !== 'youtube' || !state.media_id) return;
+                downloadId = state.media_id;
+                document.getElementById('downloadMediaSelection').textContent = state.title || 'Untitled';
+                downloadStatus.textContent = '';
+            }
+            downloadDialog.showModal();
+        });
+        downloadCancel.addEventListener('click', () => downloadDialog.close());
+
+        async function pollDownload(jobId) {
+            try {
+                const response = await fetch(`/mm/api/video/download/${encodeURIComponent(jobId)}`);
+                const result = await readJson(response);
+                if (!response.ok || !result.success) throw new Error(result.error || 'Could not read download status.');
+                downloadStatus.textContent = `${result.message}${result.status === 'downloading' ? ` ${result.progress}%` : ''}`;
+                if (result.status === 'complete' || result.status === 'failed') {
+                    if (result.filename) downloadStatus.textContent += `\n${result.filename}`;
+                    finishDownload();
+                } else {
+                    window.setTimeout(() => pollDownload(jobId), 2000);
+                }
+            } catch (error) {
+                downloadStatus.textContent = error.message || 'Download status unavailable.';
+                finishDownload();
+            }
+        }
+
+        downloadForm.addEventListener('submit', async event => {
+            event.preventDefault();
+            const kind = event.submitter?.dataset.kind;
+            if (downloading || !downloadId || !['audio', 'video'].includes(kind)) return;
+            downloading = true;
+            downloadAudio.disabled = true;
+            downloadVideo.disabled = true;
+            downloadCancel.textContent = 'Close';
+            downloadForm.setAttribute('aria-busy', 'true');
+            downloadStatus.textContent = 'Starting download...';
+            try {
+                const response = await fetch(`/mm/api/video/${encodeURIComponent(downloadId)}/download`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind })
+                });
+                const result = await readJson(response);
+                if (!response.ok || !result.success) throw new Error(result.error || 'Could not start download.');
+                pollDownload(result.job_id);
+            } catch (error) {
+                downloadStatus.textContent = error.message || 'Could not start download.';
+                finishDownload();
+            }
+        });
 
         const addMediaDialog = document.getElementById('addMediaDialog');
         const addMediaForm = document.getElementById('addMediaForm');
@@ -1092,7 +1165,7 @@
             else if (command === 'pause') youtubePlayer.pauseVideo();
             else if (command === 'seek') youtubePlayer.seekTo(Number(state.position) || 0, true);
             else if (command === 'volume') youtubePlayer.setVolume(Number(state.volume ?? 100));
-            else if (command === 'audio_only') return;
+            else if (command === 'audio_only' || command === 'metadata') return;
             else {
                 if (state.paused) youtubePlayer.pauseVideo();
                 else youtubePlayer.playVideo();
@@ -1221,9 +1294,13 @@
             let position = 0;
             let paused = true;
             let duration = Number(currentState.duration) || 0;
-            if (currentState.database_name === 'youtube' && youtubePlayer?.getCurrentTime) {
+            if (currentState.database_name === 'youtube') {
+                if (!youtubeReady || !youtubePlayer?.getCurrentTime) return;
                 position = youtubePlayer.getCurrentTime();
-                paused = youtubePlayer.getPlayerState() !== YT.PlayerState.PLAYING;
+                const playerState = youtubePlayer.getPlayerState();
+                paused = playerState === YT.PlayerState.PLAYING ? false
+                    : playerState === YT.PlayerState.PAUSED || playerState === YT.PlayerState.ENDED ? true
+                    : Boolean(Number(currentState.paused));
                 duration = youtubePlayer.getDuration() || duration;
             } else if (currentState.database_name !== 'youtube') {
                 position = localPlayer.currentTime || 0;

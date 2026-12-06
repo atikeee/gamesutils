@@ -981,6 +981,53 @@ def execute_hand_transaction_db(action, player_id, cards=None, target_id=None, r
             result_info["target_id"] = target_id
             result_info["target_name"] = t_row["player_name"]
 
+        elif action == "spy":
+            if target_id not in {f"player{i}" for i in range(1, 5)} or target_id == player_id:
+                return False, "Invalid Spy opponent.", {}
+            if not isinstance(cards, list) or len(cards) != 1 or not isinstance(cards[0], str):
+                return False, "Choose one opponent progress card.", {}
+            stolen_card = cards[0]
+            if stolen_card in ("constitution", "printer", "victory_point"):
+                return False, "Spy cannot take Victory Point cards.", {}
+            target_row = conn.execute("SELECT * FROM players WHERE player_id = ?", (target_id,)).fetchone()
+            if not target_row:
+                return False, "Spy opponent not found.", {}
+            player_ck = json.loads(p_row["cities_knights_json"] or "{}")
+            target_ck = json.loads(target_row["cities_knights_json"] or "{}")
+            player_cards = player_ck.get("progressCards") or []
+            target_cards = target_ck.get("progressCards") or []
+            if "spy" not in player_cards:
+                return False, "Spy is no longer in your hand.", {}
+            if stolen_card not in target_cards:
+                return False, "The selected progress card is no longer in the opponent's hand.", {}
+            player_cards.remove("spy")
+            player_cards.append(stolen_card)
+            target_cards.remove(stolen_card)
+            player_ck["progressCards"] = player_cards
+            target_ck["progressCards"] = target_cards
+            for affected_id, expected_ck in ((player_id, player_ck), (target_id, target_ck)):
+                conn.execute(
+                    "UPDATE players SET cities_knights_json = ? WHERE player_id = ?",
+                    (json.dumps(expected_ck), affected_id),
+                )
+                stored = conn.execute(
+                    "SELECT cities_knights_json FROM players WHERE player_id = ?", (affected_id,)
+                ).fetchone()
+                if not stored or json.loads(stored["cities_knights_json"]) != expected_ck:
+                    raise RuntimeError("Spy transaction verification failed; changes rolled back.")
+            decks = globals_data.setdefault("progressCardDecks", {})
+            decks.setdefault("politics", []).insert(0, "spy")
+            conn.execute(
+                "DELETE FROM action_history WHERE player_id IN (?, ?)", (player_id, target_id)
+            )
+            globals_data["_undoStack"] = []
+            result_info.update({
+                "stolen_card": stolen_card,
+                "target_id": target_id,
+                "target_name": target_row["player_name"],
+                "verified": True,
+            })
+
         elif action == "drop_progress_card":
             card_to_drop = cards[0] if cards and isinstance(cards[0], str) else None
             card_index = int(target_id) if str(target_id).isdigit() else -1
@@ -1028,4 +1075,8 @@ def execute_hand_transaction_db(action, player_id, cards=None, target_id=None, r
             "INSERT OR REPLACE INTO game_globals (id, globals_json) VALUES (1, ?)",
             (json.dumps(globals_data),),
         )
+        if action == "spy":
+            stored_globals = conn.execute("SELECT globals_json FROM game_globals WHERE id = 1").fetchone()
+            if not stored_globals or json.loads(stored_globals["globals_json"]) != globals_data:
+                raise RuntimeError("Spy deck verification failed; changes rolled back.")
         return True, "Success", result_info

@@ -26,12 +26,19 @@ window['__onGCastApiAvailable'] = function(isAvailable) {
 const appContainer = document.getElementById('appContainer');
 const MEDIA_SOURCE = appContainer?.dataset.sourceType || 'youtube';
 const API_BASE = appContainer?.dataset.apiBase || '/mm/api/video';
+const MEDIA_DATABASE = appContainer?.dataset.database || 'youtube';
 const mediaApi = path => `${API_BASE}${path}`;
 let ytPlayer = null;
 let currentTrackIndex = 0;
 let playlistItems = [];
 let activeChapters = [];
 let pendingDeleteVideoId = null;
+let tvMode = sessionStorage.getItem('mm_player_tv_mode') === 'true';
+let tvSocket = null;
+let tvState = null;
+let tvAccessToken = null;
+let pendingTvTransfer = null;
+document.body.classList.toggle('tv-mode', tvMode);
 
 // Ensure YouTube API Script is loaded
 (function loadYouTubeApi() {
@@ -127,7 +134,7 @@ function onPlayerReady(event) {
     }
 
     const continuousPlay = localStorage.getItem('mm_continuous_play') === 'true';
-    if (continuousPlay && typeof event.target.playVideo === 'function') {
+    if (!tvMode && continuousPlay && typeof event.target.playVideo === 'function') {
         event.target.playVideo();
     }
 }
@@ -143,6 +150,7 @@ function setPlaybackButtonState(playing) {
 }
 
 function onPlayerStateChange(event) {
+    if (tvMode) return;
     const isAudioOnly = document.getElementById('audioOnlyToggle')?.checked;
     const activeCard = document.getElementById('activeVideoCard');
 
@@ -220,14 +228,15 @@ function checkAndUpdateMetadata(activeCard) {
 
 // YouTube error handler (detects deleted/unavailable videos)
 function onPlayerError(event) {
-console.warn(`[Player] Video unavailable (error code ${event.data}). Skipping to next track.`);
+    if (tvMode) return;
+    console.warn(`[Player] Video unavailable (error code ${event.data}). Skipping to next track.`);
     setTimeout(() => {
-        playNextTrack(true);
+        if (!tvMode) playNextTrack(true);
     }, 10000);
 }
 
 // Load a specific track by playlist index (controls=0 prevents native YouTube scrubber)
-function loadTrackByIndex(index, autoPlay = true) {
+function loadTrackByIndex(index, autoPlay = true, syncOnly = false) {
     playlistItems = Array.from(document.querySelectorAll('.playlist-item'));
     if (!playlistItems.length || index < 0 || index >= playlistItems.length) return;
     currentTrackIndex = index;
@@ -273,6 +282,10 @@ function loadTrackByIndex(index, autoPlay = true) {
 
     parseChaptersFromItem(targetItem);
 
+    if (tvMode) {
+        if (!syncOnly && autoPlay) sendTvCommand('load', { media_id: Number(dbId), database: MEDIA_DATABASE, queue: tvQueue() });
+        return;
+    }
     if (autoPlay) {
         localStorage.setItem('mm_continuous_play', 'true');
     }
@@ -357,6 +370,12 @@ function playPrevTrack(autoPlay = true) {
 }
 
 function seekRelative(seconds) {
+    if (tvMode) {
+        if (!tvState?.media_id || tvState.database_name !== MEDIA_DATABASE) return;
+        const duration = Number(tvState.duration) || Infinity;
+        sendTvCommand('seek', { position: Math.max(0, Math.min(duration, Number(tvState.position || 0) + seconds)) });
+        return;
+    }
     if (MEDIA_SOURCE === 'local') {
         const localPlayer = document.getElementById('main-local-player');
         if (!localPlayer || !Number.isFinite(localPlayer.duration)) return;
@@ -381,6 +400,17 @@ function seekRelative(seconds) {
 }
 
 function jumpChapter(direction) {
+    if (tvMode) {
+        if (!tvState?.media_id || tvState.database_name !== MEDIA_DATABASE) return;
+        const current = Number(tvState.position) || 0;
+        const chapters = parseChapterTimestamps(tvState.chapter);
+        const target = direction === 'next' ? chapters.find(seconds => seconds > current + 1)
+            : chapters.filter(seconds => seconds < current - 2).at(-1);
+        if (target !== undefined) sendTvCommand('seek', { position: target });
+        else if (!chapters.length) seekRelative(direction === 'next' ? 30 : -30);
+        else if (direction !== 'next') sendTvCommand('seek', { position: 0 });
+        return;
+    }
     const localPlayer = MEDIA_SOURCE === 'local' ? document.getElementById('main-local-player') : null;
     if (!localPlayer && (!ytPlayer || typeof ytPlayer.getCurrentTime !== 'function')) return;
     const current = localPlayer ? localPlayer.currentTime : ytPlayer.getCurrentTime();
@@ -567,6 +597,10 @@ function showBrowserCastHelp() {
 }
 
 function togglePlay() {
+    if (tvMode) {
+        if (tvState?.media_id && tvState.database_name === MEDIA_DATABASE) sendTvCommand(tvState.paused ? 'play' : 'pause');
+        return;
+    }
     if (MEDIA_SOURCE === 'local') {
         const localPlayer = document.getElementById('main-local-player');
         if (!localPlayer) return;
@@ -601,6 +635,222 @@ function togglePlay() {
     }
 }
 
+function tvQueue() {
+    const params = new URLSearchParams(window.location.search);
+    return {
+        playlist: document.getElementById('playlistFilterSelect')?.value || '',
+        category: document.getElementById('categoryFilterSelect')?.value || '',
+        artist: document.getElementById('artistFilterSelect')?.value || '',
+        tags: (params.get('tags') || '').split(',').filter(Boolean)
+    };
+}
+
+function sendTvCommand(action, data = {}) {
+    if (!tvSocket?.connected) {
+        document.getElementById('playbackStatus').textContent = 'TV connection unavailable.';
+        return false;
+    }
+    tvSocket.emit('media_control', { action, ...data, x_token: tvAccessToken });
+    return true;
+}
+
+function formatPlaybackTime(value) {
+    const seconds = Math.max(0, Math.floor(Number(value) || 0));
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    return `${hours ? `${hours}:` : ''}${hours ? String(minutes).padStart(2, '0') : minutes}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function renderTvState() {
+    const status = document.getElementById('playbackStatus');
+    if (!tvMode) return;
+    if (!tvSocket?.connected) {
+        status.textContent = 'TV connection unavailable.';
+        return;
+    }
+    if (!tvState?.media_id) {
+        status.textContent = 'TV: Waiting for media selection';
+        return;
+    }
+    status.textContent = `TV: ${tvState.title || 'Untitled'} | ${formatPlaybackTime(tvState.position)} / ${formatPlaybackTime(tvState.duration)}${tvState.paused ? ' | Paused' : ''}`;
+    setPlaybackButtonState(!tvState.paused);
+}
+
+async function getTvAccess() {
+    if (!['x', 'mov'].includes(MEDIA_DATABASE)) return;
+    const response = await fetch('/mm/api/remote/database', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ database: MEDIA_DATABASE })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) throw new Error(result.error || 'Could not access this database.');
+    tvAccessToken = result.access_token;
+}
+
+function setupTvPlayback() {
+    const modeButton = document.getElementById('tvModeBtn');
+    const status = document.getElementById('playbackStatus');
+    const setModeButton = () => {
+        modeButton.setAttribute('aria-pressed', String(tvMode));
+        modeButton.title = tvMode ? 'Switch to local playback' : 'Switch to TV playback';
+        modeButton.setAttribute('aria-label', modeButton.title);
+    };
+    setModeButton();
+    if (typeof io === 'function') {
+        tvSocket = io();
+        tvSocket.on('connect', () => { tvSocket.emit('media_join'); if (tvMode) renderTvState(); });
+        tvSocket.on('disconnect', () => { if (tvMode) renderTvState(); });
+        tvSocket.on('media_error', result => { pendingTvTransfer = null; status.textContent = result.error || 'TV playback error.'; });
+        tvSocket.on('media_state', payload => {
+            tvState = payload.state || payload;
+            if (!tvMode) return;
+            if (pendingTvTransfer && payload.command === 'load' && tvState.database_name === MEDIA_DATABASE
+                && tvState.media_id === pendingTvTransfer.mediaId) pendingTvTransfer.revision = tvState.revision;
+            if (tvState.database_name === MEDIA_DATABASE) {
+                const index = playlistItems.findIndex(item => Number(item.dataset.id) === tvState.media_id);
+                if (index >= 0 && index !== currentTrackIndex) loadTrackByIndex(index, false, true);
+            }
+            renderTvState();
+        });
+        tvSocket.on('media_progress', progress => {
+            if (!tvState || progress.revision !== tvState.revision) return;
+            Object.assign(tvState, progress);
+            if (tvMode && pendingTvTransfer?.revision === progress.revision) {
+                const transfer = pendingTvTransfer;
+                pendingTvTransfer = null;
+                if (transfer.position > 0) sendTvCommand('seek', { position: transfer.position });
+                if (transfer.paused) sendTvCommand('pause');
+            }
+            renderTvState();
+        });
+    }
+    if (tvMode) getTvAccess().catch(error => { status.textContent = error.message; });
+
+    document.getElementById('startTvBtn').addEventListener('click', async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        status.textContent = 'Starting TV...';
+        try {
+            const response = await fetch('/mm/api/remote/tv/start', { method: 'POST' });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.error || 'TV command failed.');
+            status.textContent = 'TV wake command sent.';
+        } catch (error) {
+            status.textContent = error.message || 'TV connection failed.';
+        } finally {
+            button.disabled = false;
+        }
+    });
+
+    modeButton.addEventListener('click', async () => {
+        modeButton.disabled = true;
+        try {
+            if (!tvMode) {
+                if (!tvSocket?.connected) throw new Error('TV connection unavailable.');
+                await getTvAccess();
+                const item = playlistItems[currentTrackIndex];
+                if (!item) return;
+                const localPlayer = document.getElementById('main-local-player');
+                const position = localPlayer ? localPlayer.currentTime : ytPlayer?.getCurrentTime?.() || 0;
+                const paused = localPlayer ? localPlayer.paused : ytPlayer?.getPlayerState?.() !== window.YT?.PlayerState?.PLAYING;
+                localPlayer?.pause();
+                ytPlayer?.pauseVideo?.();
+                tvMode = true;
+                document.body.classList.add('tv-mode');
+                sessionStorage.setItem('mm_player_tv_mode', 'true');
+                const mediaId = Number(item.dataset.id);
+                if (tvState?.database_name !== MEDIA_DATABASE || tvState.media_id !== mediaId) {
+                    pendingTvTransfer = { mediaId, position, paused, revision: null };
+                    sendTvCommand('load', { database: MEDIA_DATABASE, media_id: mediaId, queue: tvQueue() });
+                }
+                renderTvState();
+            } else {
+                const state = tvState;
+                const item = playlistItems[currentTrackIndex];
+                const sameItem = state?.database_name === MEDIA_DATABASE && state.media_id === Number(item?.dataset.id);
+                if (sameItem && !state.paused) sendTvCommand('pause');
+                pendingTvTransfer = null;
+                tvMode = false;
+                document.body.classList.remove('tv-mode');
+                sessionStorage.setItem('mm_player_tv_mode', 'false');
+                status.textContent = '';
+                if (sameItem && item) {
+                    const position = Number(state.position) || 0;
+                    const localPlayer = document.getElementById('main-local-player');
+                    if (localPlayer) {
+                        localPlayer.addEventListener('loadedmetadata', () => {
+                            localPlayer.currentTime = Math.min(position, Number.isFinite(localPlayer.duration) ? localPlayer.duration : position);
+                            if (!state.paused) localPlayer.play().catch(error => console.warn('[Player]', error));
+                        }, { once: true });
+                        loadTrackByIndex(currentTrackIndex, false);
+                    } else if (ytPlayer?.loadVideoById && ytPlayer?.cueVideoById) {
+                        const video = { videoId: item.dataset.videoId, startSeconds: position };
+                        if (state.paused) ytPlayer.cueVideoById(video);
+                        else ytPlayer.loadVideoById(video);
+                    }
+                }
+            }
+            setModeButton();
+        } catch (error) {
+            status.textContent = error.message || 'Could not switch playback.';
+        } finally {
+            modeButton.disabled = false;
+        }
+    });
+}
+
+async function addCurrentChapter() {
+    const item = playlistItems[currentTrackIndex];
+    const button = document.getElementById('addCurrentChapterBtn');
+    const status = document.getElementById('playbackStatus');
+    if (!item || button.disabled) return;
+    const mediaId = Number(item.dataset.id);
+    button.disabled = true;
+    try {
+        let result;
+        if (tvMode) {
+            if (tvState?.database_name !== MEDIA_DATABASE || tvState.media_id !== mediaId) throw new Error('Select the playing TV video first.');
+            const response = await fetch('/mm/api/remote/chapter', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ database: MEDIA_DATABASE, media_id: mediaId, position: Number(tvState.position) || 0 })
+            });
+            result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.error || 'Could not add chapter.');
+        } else {
+            const localPlayer = document.getElementById('main-local-player');
+            const position = Math.floor(localPlayer ? localPlayer.currentTime : ytPlayer?.getCurrentTime?.() || 0);
+            const lookup = await fetch(mediaApi(`/${mediaId}/chapters`), { method: 'POST' });
+            const existing = await lookup.json();
+            if (!lookup.ok || !existing.success) throw new Error(existing.error || 'Could not read chapters.');
+            const chapters = parseChapterTimestamps(existing.chapter);
+            const nearby = chapters.find(value => Math.abs(value - position) <= 5);
+            if (nearby !== undefined) result = { added: false, nearby, chapter: existing.chapter };
+            else {
+                const chapter = formatChapterTimestamps([...chapters, position].join(' '));
+                const response = await fetch(mediaApi(`/${mediaId}/chapters`), {
+                    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chapter })
+                });
+                result = await response.json();
+                if (!response.ok || !result.success) throw new Error(result.error || 'Could not add chapter.');
+                result.added = true;
+                result.position = position;
+            }
+        }
+        item.dataset.chapters = result.chapter || '';
+        item.dataset.chapterChecked = '1';
+        if (playlistItems[currentTrackIndex] === item) {
+            activeChapters = parseChapterTimestamps(result.chapter);
+            document.getElementById('youtubeChapterInput').value = result.chapter || '';
+        }
+        status.textContent = result.added ? `Chapter added at ${formatPlaybackTime(result.position)}.`
+            : `Chapter already exists at ${formatPlaybackTime(result.nearby)}.`;
+    } catch (error) {
+        status.textContent = error.message || 'Could not add chapter.';
+    } finally {
+        button.disabled = false;
+    }
+}
+
 // Comprehensive Control Bar Binding
 function setupControls() {
     playlistItems = Array.from(document.querySelectorAll('.playlist-item'));
@@ -624,11 +874,11 @@ function setupControls() {
             localStorage.setItem('mm_continuous_play', 'true');
             setPlaybackButtonState(true);
         });
-        localPlayer.addEventListener('pause', () => setPlaybackButtonState(false));
-        localPlayer.addEventListener('ended', () => playNextTrack(true));
+        localPlayer.addEventListener('pause', () => { if (!tvMode) setPlaybackButtonState(false); });
+        localPlayer.addEventListener('ended', () => { if (!tvMode) playNextTrack(true); });
         localPlayer.addEventListener('loadedmetadata', saveLocalDuration);
         if (localPlayer.readyState >= 1) saveLocalDuration();
-        if (localStorage.getItem('mm_continuous_play') === 'true') {
+        if (!tvMode && localStorage.getItem('mm_continuous_play') === 'true') {
             localPlayer.play().catch(error => console.warn('[Player] Autoplay was blocked:', error));
         }
     }
@@ -668,6 +918,7 @@ function setupControls() {
 
     // 1. Play / Pause
     document.getElementById('mainPlayBtn')?.addEventListener('click', togglePlay);
+    document.getElementById('addCurrentChapterBtn')?.addEventListener('click', addCurrentChapter);
 
     // 2. Track Navigation buttons
     document.getElementById('prevTrackBtn')?.addEventListener('click', () => playPrevTrack(true));
@@ -754,6 +1005,7 @@ document.addEventListener('DOMContentLoaded', () => {
         toggle.addEventListener('change', (e) => {
             const isAudio = e.target.checked;
             localStorage.setItem('mm_audio_only_mode', isAudio);
+            if (tvMode) sendTvCommand('audio_only', { enabled: isAudio });
             if (isAudio) {
                 document.body.classList.add('audio-mode');
                 if (ytPlayer && typeof ytPlayer.setPlaybackQuality === 'function') {
@@ -1111,6 +1363,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     try {
         setupControls();
+        setupTvPlayback();
     } catch (error) {
         console.error('[Player] Could not initialize playback controls:', error);
     }

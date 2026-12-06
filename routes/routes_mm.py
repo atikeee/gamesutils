@@ -496,6 +496,7 @@ def _init_mp3_csv_database(db_path):
             playlist TEXT NOT NULL,
             tag_list TEXT DEFAULT '',
             chapter TEXT DEFAULT '',
+            thumbnail_url TEXT,
             duration INTEGER DEFAULT 0,
             size_bytes INTEGER DEFAULT 0,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -506,6 +507,8 @@ def _init_mp3_csv_database(db_path):
         conn.execute('ALTER TABLE tracks ADD COLUMN category TEXT DEFAULT NULL')
     if 'chapter' not in columns:
         conn.execute("ALTER TABLE tracks ADD COLUMN chapter TEXT DEFAULT ''")
+    if 'thumbnail_url' not in columns:
+        conn.execute('ALTER TABLE tracks ADD COLUMN thumbnail_url TEXT')
     for row in conn.execute("SELECT id, chapter FROM tracks WHERE chapter IS NOT NULL AND TRIM(chapter) != ''").fetchall():
         chapter = normalize_chapter_timestamps(row['chapter'])
         if chapter != row['chapter']:
@@ -1839,13 +1842,13 @@ def _register_media_download(record, kind, path, info, db_path=None):
         conn = sqlite3.connect(db_path, timeout=5)
         try:
             conn.execute("""
-                INSERT INTO tracks (path, title, artist, album, playlist, category, tag_list, chapter, duration, size_bytes)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                INSERT INTO tracks (path, title, artist, album, playlist, category, tag_list, chapter, thumbnail_url, duration, size_bytes)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(path) DO UPDATE SET title = excluded.title, artist = excluded.artist, album = excluded.album,
                     playlist = excluded.playlist, category = excluded.category, tag_list = excluded.tag_list,
-                    chapter = excluded.chapter, duration = excluded.duration, size_bytes = excluded.size_bytes
+                                        chapter = excluded.chapter, thumbnail_url = excluded.thumbnail_url, duration = excluded.duration, size_bytes = excluded.size_bytes
             """, (str(path), record['title'], record['artist'], record.get('album') or '', record['playlist'], record['category'],
-                  record['tag_list'] or '', chapter, duration, path.stat().st_size))
+                                    record['tag_list'] or '', chapter, record.get('thumbnail_url'), duration, path.stat().st_size))
             conn.commit()
         finally:
             conn.close()

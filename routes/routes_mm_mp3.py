@@ -32,6 +32,7 @@ def init_db():
         playlist TEXT NOT NULL,
         tag_list TEXT DEFAULT '',
         chapter TEXT DEFAULT '',
+        thumbnail_url TEXT,
         duration INTEGER DEFAULT 0,
         size_bytes INTEGER DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -43,6 +44,8 @@ def init_db():
         cursor.execute("ALTER TABLE tracks ADD COLUMN category TEXT DEFAULT NULL;")
     if "chapter" not in cols:
         cursor.execute("ALTER TABLE tracks ADD COLUMN chapter TEXT DEFAULT '';")
+    if "thumbnail_url" not in cols:
+        cursor.execute("ALTER TABLE tracks ADD COLUMN thumbnail_url TEXT;")
     for row in cursor.execute("SELECT id, chapter FROM tracks WHERE chapter IS NOT NULL AND TRIM(chapter) != ''").fetchall():
         normalized = normalize_chapter_timestamps(row["chapter"])
         if normalized != row["chapter"]:

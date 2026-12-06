@@ -922,6 +922,8 @@ async function handleEngineerProgressCard() {
     await finishProgressCardPlay('engineer', 'Your next city wall is free.');
 }
 async function handleSpyProgressCard({ choice }) {
+    if (isCardOperationPending) return;
+    await loadAllPlayerStatesFromBackend();
     const targetPlayerId = choice;
     const opponent = allPlayersData[targetPlayerId];
     const opponentName = opponent?.playerName || targetPlayerId;
@@ -934,14 +936,6 @@ async function handleSpyProgressCard({ choice }) {
         showMessage(`${opponentName} has no Progress Cards you can take.`, 'error');
         return;
     }
-
-    // 🔒 RULE: Once opponent is chosen, Spy is COMMITTED immediately!
-    // Deduct Spy card from hand right now so the player cannot back out.
-    savePlayerStateToHistory();
-    removeOwnProgressCard('spy');
-    announceProgressCardPlay(PLAYER_ID, 'spy', `inspecting ${opponentName}'s hand`, `played spy on ${opponentName}`, opponentName);
-    updatePlayerUI();
-    await saveAllPlayerStatesToBackend(true);
 
     const modal = document.getElementById('progressCardActionModal');
     const title = document.getElementById('progressCardActionTitle');
@@ -984,7 +978,7 @@ async function handleSpyProgressCard({ choice }) {
     let chosenCardIndex = null;
     let chosenCardName = null;
 
-    const selectedChoiceIndex = await new Promise(resolve => {
+    await new Promise(resolve => {
         const buttons = stealable.map(({ card, index }) => {
             const button = document.createElement('button');
             button.type = 'button';
@@ -1048,22 +1042,35 @@ async function handleSpyProgressCard({ choice }) {
     if (dropButton) dropButton.hidden = false;
     if (cancelButton) cancelButton.hidden = false;
 
-    // Transfer the stolen card from opponent to active player
-    const [stolenCard] = opponentCards.splice(selectedChoiceIndex, 1);
-    allPlayersData[PLAYER_ID].citiesAndKnights.progressCards.push(stolenCard);
-
-    // Save with allowOtherHandChange so opponent's card reduction is saved on server
-    allPlayersData._allowOtherHandChange = true;
-    await saveAllPlayerStatesToBackend(true);
-    updatePlayerUI();
-
-    showMessage(`You took ${formatCardName(stolenCard)} from ${opponentName}.`);
-    socket.emit('catan2_game_action_log', {
-        pid: PLAYER_ID,
-        message: `took a Progress Card from ${opponentName} with Spy`,
-        action: 'stole',
-        target_name: opponentName
-    });
+    isCardOperationPending = true;
+    updateUndoButton();
+    try {
+        const response = await fetch('/catan2/hand_transaction', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                action: 'spy',
+                player_id: PLAYER_ID,
+                target_id: targetPlayerId,
+                cards: [chosenCardName]
+            })
+        });
+        const result = await response.json();
+        if (!response.ok || result.status !== 'success') {
+            throw new Error(result.message || 'Spy transaction failed.');
+        }
+        if (result.info?.verified !== true) {
+            throw new Error('Spy transaction could not be verified.');
+        }
+        await loadAllPlayerStatesFromBackend();
+        updatePlayerUI();
+        showMessage(`You took ${formatCardName(result.info.stolen_card)} from ${opponentName}.`);
+    } catch (error) {
+        showMessage(`${error.message || 'Spy transaction failed.'} Refresh your hand before retrying.`, 'error');
+    } finally {
+        isCardOperationPending = false;
+        updateUndoButton();
+    }
 }
 
 function hasEmptyRoadIntersectionForKnight(playerId) {
@@ -2259,7 +2266,7 @@ function savePlayerStateToHistory() {
     updateUndoButton();
 }
 function canPlayerUndoLastAction() {
-    if (!isPlayerPage || setupPlacementPending || inventorRequestPending || progressCardUndoPending) return false;
+    if (!isPlayerPage || setupPlacementPending || inventorRequestPending || progressCardUndoPending || isCardOperationPending) return false;
     if (allPlayersData._turnPhase === 'setup' || allPlayersData._setupUndoOpen) {
         return getSetupUndoAction()?.player === PLAYER_ID;
     }

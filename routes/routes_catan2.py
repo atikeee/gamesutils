@@ -287,9 +287,9 @@ CITIES_AND_KNIGHTS_EVENT_DIE = (
     "black_ship",
     "black_ship",
 )
-six = 1
-three = 1
-two = 1
+six = 6
+three = 3
+two = 2
 one = 1
 PROGRESS_CARD_DECKS = {
     "trade": {
@@ -1173,6 +1173,13 @@ def configure_routes_catan2(app, socketio):
         elif action == 'steal':
             t_name = short_player_name(info.get('target_name') or target_id)
             entries = record_catan2_activity(state, player_id, f'stole from {t_name}', 'action', action='stole', target=target_id, target_name=t_name)
+        elif action == 'spy':
+            t_name = short_player_name(info.get('target_name') or target_id)
+            entries = record_catan2_activity(
+                state, player_id, f'played Spy and took a progress card from {t_name}',
+                'action', action='played', card='spy', target=target_id,
+                target_name=t_name, stolen_card=info.get('stolen_card')
+            )
         elif action == 'drop_progress_card':
             dropped_name = str(info.get('dropped_card') or 'progress card').replace('_', ' ').title()
             entries = record_catan2_activity(state, player_id, f'dropped {dropped_name}', 'action', action='progress_drop')
