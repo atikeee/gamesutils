@@ -994,6 +994,13 @@
         let activeSource = '';
         let currentState = null;
         let statusTimer = null;
+        let localPlaying = false;
+
+        function reportPlaybackError(code) {
+            if (socket.connected && currentState?.media_id) {
+                socket.emit('media_playback_error', { revision: currentState.revision, code });
+            }
+        }
 
         function setStatus(message, duration = 0) {
             window.clearTimeout(statusTimer);
@@ -1146,7 +1153,10 @@
                             socket.emit('media_ended', { revision: currentState.revision });
                         }
                     },
-                    onError: event => setStatus(`YouTube playback error (${event.data})`)
+                    onError: event => {
+                        setStatus(`YouTube playback error (${event.data})`);
+                        reportPlaybackError('youtube');
+                    }
                 }
             });
         }
@@ -1188,6 +1198,8 @@
                 if (error.name === 'AbortError' || currentState?.revision !== state.revision
                     || currentState?.paused || !localPlayer.paused) return;
                 console.warn('[TV playback]', error);
+                setStatus('Could not start video playback');
+                reportPlaybackError(error.name === 'NotAllowedError' ? 'blocked' : 'playback');
             });
         }
 
@@ -1229,6 +1241,7 @@
                 ? localPlayer.dataset.sourceUrl
                 : state.stream_url || `/mm/api/${encodeURIComponent(state.database_name)}/stream/${state.media_id}`;
             if (changed || localPlayer.dataset.sourceUrl !== sourceUrl) {
+                localPlaying = false;
                 localPlayer.pause();
                 localPlayer.dataset.sourceUrl = sourceUrl;
                 localPlayer.src = sourceUrl;
@@ -1274,8 +1287,20 @@
         });
 
         localPlayer.addEventListener('ended', () => {
+            localPlaying = false;
             if (currentState?.media_id) {
                 socket.emit('media_ended', { revision: currentState.revision });
+            }
+        });
+        localPlayer.addEventListener('playing', () => { localPlaying = true; });
+        localPlayer.addEventListener('waiting', () => { localPlaying = false; });
+        localPlayer.addEventListener('pause', () => { localPlaying = false; });
+        localPlayer.addEventListener('error', () => {
+            if (!currentState?.media_id || currentState.database_name === 'youtube' || !localPlayer.error) return;
+            const code = { 2: 'network', 3: 'decode', 4: 'unsupported' }[localPlayer.error.code];
+            if (code) {
+                setStatus(`Video playback error (${localPlayer.error.code})`);
+                reportPlaybackError(code);
             }
         });
         localPlayer.addEventListener('timeupdate', () => {
@@ -1290,25 +1315,29 @@
         socket.on('media_state', applyState);
         socket.on('media_error', result => setStatus(result.error || 'Playback error'));
         window.setInterval(() => {
-            if (!currentState?.media_id) return;
+            if (!socket.connected || !currentState?.media_id) return;
             let position = 0;
             let paused = true;
+            let playing = false;
             let duration = Number(currentState.duration) || 0;
             if (currentState.database_name === 'youtube') {
                 if (!youtubeReady || !youtubePlayer?.getCurrentTime) return;
                 position = youtubePlayer.getCurrentTime();
                 const playerState = youtubePlayer.getPlayerState();
+                playing = playerState === YT.PlayerState.PLAYING;
                 paused = playerState === YT.PlayerState.PLAYING ? false
                     : playerState === YT.PlayerState.PAUSED || playerState === YT.PlayerState.ENDED ? true
                     : Boolean(Number(currentState.paused));
                 duration = youtubePlayer.getDuration() || duration;
             } else if (currentState.database_name !== 'youtube') {
+                if (pendingLocal || localPlayer.readyState < 1) return;
                 position = localPlayer.currentTime || 0;
                 paused = localPlayer.paused;
+                playing = localPlaying && !paused;
                 duration = localPlayer.duration || duration;
             }
             updateAudioProgress(position, duration, paused);
-            socket.emit('media_progress', { position, paused, duration, revision: currentState.revision });
+            socket.emit('media_progress', { position, paused, duration, playing, revision: currentState.revision });
         }, 2000);
     }
 })();

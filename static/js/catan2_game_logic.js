@@ -106,7 +106,7 @@ async function placeSetupPiece(mouseX, mouseY, threshold) {
     const edge = step.piece === 'road' ? getClosestEdge(mouseX, mouseY, threshold, true) : null;
     console.log('[DEBUG CLIENT SETUP] Click at:', { mouseX, mouseY, threshold, junctionFound: junction, edgeFound: edge, allJunctionsCount: allJunctions.length });
     if (!junction && !edge) {
-        showMessage(step.piece === 'road' ? 'Choose an edge beside your new house or city.' : 'Choose an empty intersection.', 'error');
+        showMessage(step.piece === 'road' ? 'Choose an edge beside your new house or city.' : 'Choose an empty intersection.');
         return;
     }
     setupPlacementPending = true;
@@ -635,9 +635,9 @@ function announceProgressCardPlay(playerId, cardName, detail, logMessage, target
     const displayName = formatCardName(cardName);
     const playedLine = `played ${cardName}`;
     if (logMessage?.startsWith(playedLine)) {
-        socket.emit('catan2_game_action_log', { pid: playerId, message: logMessage });
+        socket.emit('catan2_game_action_log', { pid: playerId, message: logMessage, action: 'played', card: cardName });
     } else {
-        socket.emit('catan2_game_action_log', { pid: playerId, message: playedLine });
+        socket.emit('catan2_game_action_log', { pid: playerId, message: playedLine, action: 'played', card: cardName });
         if (logMessage) socket.emit('catan2_game_action_log', { pid: playerId, message: logMessage });
     }
     socket.emit('catan2_progress_card_played', { pid: playerId, card: cardName, target: target || null });
@@ -1904,14 +1904,16 @@ function dismissPlayerMessage() {
 
 function showMessage(message, type = 'info') {
     if (!message) return;
+    if ((isPlayerPage || isGamePage) && type !== 'error' && type !== 'important') return;
     if (isGamePage) {
         const notification = document.createElement('div');
         notification.className = `game-toast ${type === 'error' ? 'game-toast-error' : 'game-toast-info'}`;
         notification.textContent = message;
         messageBox.appendChild(notification);
+        notification.addEventListener('click', () => notification.remove());
         void messageBox.offsetHeight;
         messageBox.scrollTop = messageBox.scrollHeight;
-        window.setTimeout(() => notification.remove(), 30000);
+        window.setTimeout(() => notification.remove(), 2000);
         window.requestAnimationFrame(() => {
             messageBox.scrollTop = messageBox.scrollHeight;
         });
@@ -1943,6 +1945,8 @@ function showMessage(message, type = 'info') {
     messageBox.textContent = message;
     messageBox.className = `message-box ${type === 'error' ? 'bg-red-100 text-red-800 border-red-300' : 'bg-yellow-100 text-yellow-800 border-orange-300'}`;
 }
+
+if (isPlayerPage) messageBox.addEventListener('click', dismissPlayerMessage);
 
 function showConfirmation(message, confirmLabel = 'Confirm', cancelLabel = 'Cancel') {
     modalMessage.textContent = message;
@@ -2945,6 +2949,7 @@ async function loadAllPlayerStatesFromBackend() {
             allPlayersData._colorsReady = result.colors_ready !== false;
             allPlayersData._robberMoveAvailable = loadedStates._robberMoveAvailable === true;
             allPlayersData._robberMovePlayerId = loadedStates._robberMovePlayerId || null;
+            allPlayersData._robberMoveMode = loadedStates._robberMoveMode || null;
             allPlayersData._pendingDiscards = loadedStates._pendingDiscards || {};
 
             allPlayersData.lastDiceRoll = loadedStates.lastDiceRoll || null;
@@ -3236,9 +3241,8 @@ function getRobberVictimChoices(tile) {
         }));
 }
 
-async function chooseRobberVictim(tile) {
-    const isBishop = allPlayersData._robberMoveMode === 'bishop';
-    allPlayersData._robberMoveMode = null; // Reset immediately so subsequent moves/7s are normal
+async function chooseRobberVictim(tile, moveMode) {
+    const isBishop = moveMode === 'bishop';
 
     const victims = getRobberVictimChoices(tile);
 
@@ -3249,33 +3253,17 @@ async function chooseRobberVictim(tile) {
             return;
         }
 
-        await loadAllPlayerStatesFromBackend();
-        savePlayerStateToHistory();
-
         const stolenLog = [];
+        const failedLog = [];
         for (const victim of victims) {
-            const victimId = victim.value;
-            const targetHand = allPlayersData[victimId]?.hand || [];
-            if (targetHand.length > 0) {
-                const randomIndex = Math.floor(Math.random() * targetHand.length);
-                const stolenCard = targetHand.splice(randomIndex, 1)[0];
-                allPlayersData[PLAYER_ID].hand.push(stolenCard);
-
-                const victimName = allPlayersData[victimId]?.playerName || victimId;
-                stolenLog.push(victimName);
-                socket.emit('catan2_game_action_log', {
-                    pid: PLAYER_ID,
-                    message: `stole from ${victimName} using Bishop`,
-                    action: 'stole',
-                    target_name: victimName
-                });
-            }
+            if (await stealCards(PLAYER_ID, victim.value, true)) stolenLog.push(victim.label);
+            else failedLog.push(victim.label);
         }
 
-        await saveAllPlayerStatesToBackend(true);
-        updatePlayerUI();
-
-        if (stolenLog.length > 0) {
+        if (failedLog.length > 0) {
+            const stolenMessage = stolenLog.length ? `Stole from ${stolenLog.join(', ')}. ` : '';
+            showMessage(`Bishop: ${stolenMessage}Could not confirm steals from ${failedLog.join(', ')}. Refresh before retrying.`, 'error');
+        } else if (stolenLog.length > 0) {
             showMessage(`Bishop: Stole cards from ${stolenLog.join(', ')}.`);
         } else {
             showMessage('Bishop placed (no cards stolen).');
@@ -3357,7 +3345,7 @@ async function chooseRobberVictim(tile) {
 async function finishRobberMove(tile) {
     const currentRobber = allPlayersData.robber;
     if (currentRobber && currentRobber.q === tile.q && currentRobber.r === tile.r) {
-        showMessage('The robber is already on this tile.', 'info');
+        showMessage('The robber is already on this tile.', 'error');
         return false;
     }
 
@@ -3402,7 +3390,7 @@ async function finishRobberMove(tile) {
         return false;
     }
     updateRobberToolAvailability();
-    return true;
+    return { mode: result.robber_move_mode };
 }
 
 function getClosestJunction(px, py, threshold = 20) {
@@ -3542,7 +3530,7 @@ canvas.addEventListener('click', async (event) => {
             const movingRoad = selectedRoadToMove;
             const targetEdge = getClosestEdge(mouseX, mouseY, 20, true);
             if (!targetEdge) {
-                showMessage('Click near an edge to place the road.', 'error');
+                showMessage('Click near an edge to place the road.');
                 return;
             }
             if (targetEdge.id === getBoardRoadEdge(movingRoad, allEdges)?.id) {
@@ -3587,7 +3575,7 @@ canvas.addEventListener('click', async (event) => {
                 return;
             }
             if (!clickedJunction) {
-                showMessage('Click an empty intersection connected to one of your roads.', 'error');
+                showMessage('Click an empty intersection connected to one of your roads.');
                 return;
             }
             if (clickedJunction.id === movingKnight.junction.id) {
@@ -3627,7 +3615,7 @@ canvas.addEventListener('click', async (event) => {
             const clickedHex = pixelToHex(mouseX, mouseY, offsetX, offsetY);
             const clickedTile = boardTiles.find(tile => tile.q === clickedHex.q && tile.r === clickedHex.r);
             if (!clickedTile || !Number.isInteger(clickedTile.number)) {
-                showMessage('Click a hex with a number token.', 'error');
+                showMessage('Click a hex with a number token.');
                 return;
             }
             if (INVENTOR_LOCKED_NUMBERS.has(clickedTile.number)) {
@@ -3654,7 +3642,7 @@ canvas.addEventListener('click', async (event) => {
                 && (allPlayersData[playerId].structures || []).some(structure => structure.junction.id === clickedJunction.id)
             );
             if (!clickedJunction || junctionOccupied || !isJunctionOnPlayerRoad(PLAYER_ID, clickedJunction)) {
-                showMessage('Click an empty intersection connected to your road.', 'error');
+                showMessage('Click an empty intersection connected to your road.');
                 return;
             }
             if (!levelName || updatePlayerKnightLevelCounts(player)[levelName] >= 2) {
@@ -3795,7 +3783,7 @@ canvas.addEventListener('click', async (event) => {
                     selectedSwapItem2 = null;
                 }
             } else {
-                showMessage('Click on a resource tile to select for swap.', 'error');
+                showMessage('Click on a resource tile to select for swap.');
                 selectedSwapItem1 = null;
                 selectedSwapItem2 = null;
             }
@@ -3845,7 +3833,7 @@ canvas.addEventListener('click', async (event) => {
                     }
                 }
             } else {
-                showMessage('Click near a junction to place a house.', 'error');
+                showMessage('Click near a junction to place a house.');
             }
         } else if (selectedPlayerTool === 'city') {
             const clickedJunction = getClosestJunction(mouseX, mouseY);
@@ -3863,12 +3851,12 @@ canvas.addEventListener('click', async (event) => {
                     showMessage('You must have a house here to build a city.', 'error');
                 }
             } else {
-                showMessage('Click near a junction with your house to build a city.', 'error');
+                showMessage('Click near a junction with your house to build a city.');
             }
         } else if (selectedPlayerTool === 'knight') {
             const clickedJunction = getClosestJunction(mouseX, mouseY);
             if (!clickedJunction) {
-                showMessage('Click near an empty road intersection to place a knight.', 'error');
+                showMessage('Click near an empty road intersection to place a knight.');
             } else {
                 const junctionOccupied = Object.keys(allPlayersData).some(playerId =>
                     playerId.startsWith('player')
@@ -3892,7 +3880,6 @@ canvas.addEventListener('click', async (event) => {
                             owner: PLAYER_ID
                         });
                         updatePlayerKnightLevelCounts(player);
-                        showMessage('Knight placed.');
                         updatePlayerUI();
                         actionSuccessful = true;
                     }
@@ -3928,7 +3915,7 @@ canvas.addEventListener('click', async (event) => {
                     }
                 }
             } else {
-                showMessage('Click near the middle of an edge to place a road.', 'error');
+                showMessage('Click near the middle of an edge to place a road.');
             }
         } else if (selectedPlayerTool === 'wall') {
             const clickedJunction = getClosestJunction(mouseX, mouseY);
@@ -3958,7 +3945,7 @@ canvas.addEventListener('click', async (event) => {
                     actionSuccessful = true;
                 }
             } else {
-                showMessage('Click near a junction to build a wall.', 'error');
+                showMessage('Click near a junction to build a wall.');
             }
         } else if (selectedPlayerTool === 'merchant') {
             const clickedHex = pixelToHex(mouseX, mouseY, offsetX, offsetY);
@@ -3980,7 +3967,7 @@ canvas.addEventListener('click', async (event) => {
                 selectedPlayerTool = null;
                 showMessage('Merchant card is no longer in your hand.', 'error');
             } else {
-                showMessage('Click a hex to place the Merchant.', 'error');
+                showMessage('Click a hex to place the Merchant.');
             }
         } else if (selectedPlayerTool === 'robber') {
             if (!canPlayerMoveRobber()) {
@@ -3990,12 +3977,14 @@ canvas.addEventListener('click', async (event) => {
             const clickedHex = pixelToHex(mouseX, mouseY, offsetX, offsetY);
             const clickedTile = boardTiles.find(t => t.q === clickedHex.q && t.r === clickedHex.r);
             if (clickedTile) {
-                if (await finishRobberMove(clickedTile)) {
+                const robberMove = await finishRobberMove(clickedTile);
+                if (robberMove) {
                     showMessage(`Robber moved to ${clickedTile.type} tile.`);
+                    await chooseRobberVictim(allPlayersData.robber, robberMove.mode);
                     actionSuccessful = true;
                 }
             } else {
-                showMessage('Click on a tile to move the robber.', 'error');
+                showMessage('Click on a tile to move the robber.');
             }
         }
     }
@@ -4029,9 +4018,7 @@ canvas.addEventListener('click', async (event) => {
             }
 
             // 🎯 TRIGGER STEAL: Immediately prompt to choose victim after robber moves!
-            if (toolAtClick === 'robber') {
-                await chooseRobberVictim(allPlayersData.robber);
-            } else {
+            if (toolAtClick !== 'robber') {
                 await saveAllPlayerStatesToBackend();
             }
         } else if (isGamePage) {
@@ -4111,6 +4098,7 @@ if (isPlayerPage) {
             // 2. Arm robber move flags
             allPlayersData._robberMoveAvailable = true;
             allPlayersData._robberMovePlayerId = PLAYER_ID;
+            allPlayersData._robberMoveMode = null;
             
             // 3. Explicitly select the robber tool so the glow stays on!
             selectedPlayerTool = 'robber';
@@ -4229,7 +4217,7 @@ if (isPlayerPage) {
         button.addEventListener('click', () => {
             if (allPlayersData._turnPhase === 'setup') return;
             if (selectedHandCards.length > 0) {
-                showMessage('Clear your hand selection before taking new resources.');
+                showMessage('Clear your hand selection before taking new resources.', 'error');
                 return;
             }
             pendingResourceCards.push(button.dataset.resourceType);
@@ -4401,7 +4389,7 @@ if (isPlayerPage) {
             state.pendingProgressReplacement = false;
             state.pendingDiscardedProgressCard = null;
             await saveAllPlayerStatesToBackend();
-            socket.emit('catan2_game_action_log', { pid: PLAYER_ID, message: 'dropped a progress card', action: 'progress_drop' });
+            socket.emit('catan2_game_action_log', { pid: PLAYER_ID, message: 'dropped a progress card', action: 'progress_drop', discard_reason: 'make_room' });
         }
     });
     document.getElementById('cancelProgressCardDiscard').addEventListener('click', () => {
@@ -5134,32 +5122,22 @@ async function commitPendingResourceCards() {
 
     isCardOperationPending = true;
     const selectedResources = [...pendingResourceCards];
-    const counts = selectedResources.reduce((result, resourceType) => {
-        result[resourceType] = (result[resourceType] || 0) + 1;
-        return result;
-    }, {});
-
     try {
-        // Fetch latest state from server first to ensure we have the most accurate hand
-        await loadAllPlayerStatesFromBackend();
-
-        savePlayerStateToHistory();
-        allPlayersData[PLAYER_ID].hand.push(...selectedResources);
+        const response = await fetch('/catan2/hand_transaction', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'pick', player_id: PLAYER_ID, cards: selectedResources })
+        });
+        const result = await response.json();
+        if (!response.ok || result.status !== 'success' || result.info?.verified !== true) {
+            throw new Error(result.status === 'success' ? 'Card pick could not be verified.' : result.message || 'Card pick failed.');
+        }
         pendingResourceCards = [];
         updateResourceSelectionTray('take');
-
-        socket.emit('catan2_card_pick_log', {
-            pid: PLAYER_ID,
-            log: 'resource-pick',
-            resources: counts,
-            count: selectedResources.length
-        });
-
-        await saveAllPlayerStatesToBackend(true);
+        await loadAllPlayerStatesFromBackend();
         updatePlayerUI();
-        
     } catch (err) {
-        console.error('Card pick error:', err);
+        showMessage(`${err.message || 'Card pick failed.'} Refresh your hand before retrying.`, 'error');
     } finally {
         isCardOperationPending = false;
     }
@@ -5170,7 +5148,7 @@ async function commitPendingResourceCards() {
 function toggleCardSelection(cardElement, resourceType) {
     if (isCardOperationPending) return;
     if (pendingResourceCards.length > 0) {
-        showMessage('Clear the staged resource picks before selecting hand cards.');
+        showMessage('Clear the staged resource picks before selecting hand cards.', 'error');
         return;
     }
 
@@ -5237,40 +5215,34 @@ async function transferOrDropSelectedCards(currentPlayerId, targetPlayerId) {
 
 
 
-async function stealCards(currentPlayerId, targetPlayerId) {
-    if (allPlayersData._turnPhase === 'setup') return;
-
-    // Refresh state first so victim's hand is authoritative
-    await loadAllPlayerStatesFromBackend();
-
-    const targetHand = allPlayersData[targetPlayerId]?.hand || [];
-    if (targetHand.length === 0) {
-        showMessage('That player has no cards to steal.', 'error');
-        return;
+async function stealCards(currentPlayerId, targetPlayerId, silent = false) {
+    if (allPlayersData._turnPhase === 'setup' || isCardOperationPending) return false;
+    isCardOperationPending = true;
+    updateUndoButton();
+    try {
+        const response = await fetch('/catan2/hand_transaction', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'steal', player_id: currentPlayerId, target_id: targetPlayerId })
+        });
+        const result = await response.json();
+        if (!response.ok || result.status !== 'success') {
+            throw new Error(result.message || 'Card steal failed.');
+        }
+        if (result.info?.verified !== true) {
+            throw new Error('Card steal could not be verified.');
+        }
+        await loadAllPlayerStatesFromBackend();
+        updatePlayerUI();
+        if (!silent) showMessage(`You stole a card from ${result.info.target_name || targetPlayerId}.`);
+        return true;
+    } catch (error) {
+        if (!silent) showMessage(`${error.message || 'Card steal failed.'} Refresh your hand before retrying.`, 'error');
+        return false;
+    } finally {
+        isCardOperationPending = false;
+        updateUndoButton();
     }
-
-    savePlayerStateToHistory();
-
-    // Pick random card from victim
-    const randomIndex = Math.floor(Math.random() * targetHand.length);
-    const stolenCard = targetHand[randomIndex];
-
-    allPlayersData[targetPlayerId].hand.splice(randomIndex, 1);
-    allPlayersData[currentPlayerId].hand.push(stolenCard);
-
-    // Save with forceSave=true so backend receives the transfer
-    await saveAllPlayerStatesToBackend(true);
-    updatePlayerUI();
-
-    const victimName = allPlayersData[targetPlayerId]?.playerName || targetPlayerId;
-    socket.emit('catan2_game_action_log', {
-        pid: currentPlayerId,
-        message: `stole from ${victimName}`,
-        action: 'stole',
-        target_name: victimName
-    });
-
-    showMessage(`You stole a card from ${victimName}.`);
 }
 
 
@@ -5706,7 +5678,12 @@ function renderActivityLog() {
     const log = document.getElementById('activityLog');
     if (!log) return;
     log.replaceChildren();
-    const entries = Array.isArray(allPlayersData.activityLog) ? allPlayersData.activityLog : [];
+    const entries = (Array.isArray(allPlayersData.activityLog) ? allPlayersData.activityLog : []).filter(entry => {
+        if (/\b(?:undo|undid|undone)\b/i.test(entry.message || '')) return false;
+        if (entry.action === 'dropped' && !Object.keys(entry.cards || {}).length) return false;
+        return entry.action !== 'progress_drop' || ['politics', 'trade', 'science'].includes(entry.deck)
+            || entry.discard_reason === 'make_room';
+    });
     if (entries.length === 0) {
         const empty = document.createElement('li');
         empty.textContent = 'No activity yet.';

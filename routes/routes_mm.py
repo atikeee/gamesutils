@@ -1622,35 +1622,50 @@ def auth_callback():
 def mm_youtube():
     return _render_media_library('youtube')
 
-@routes_mm.route('/mm/vdo')
+def _render_protected_library(database, label):
+    ticket = request.args.get('library_ticket', '')
+    saved_tickets = session.get(f'{database}_library_tickets', [])
+    access_valid = session.get('vdo_access') if database == 'vdo' else _media_access_valid(database)
+    if (request.method == 'GET' and access_valid and re.fullmatch(r'[0-9a-f]{48}', ticket)
+            and isinstance(saved_tickets, list) and ticket in saved_tickets):
+        return _render_media_library('local', database)
+
+    error = ''
+    if request.method == 'POST':
+        pin = request.form.get('pin', '')
+        if database == 'vdo':
+            configured = str(load_mm_config().get('vdo_pin') or '')
+            if not re.fullmatch(r'[0-9]+', configured):
+                error = 'Set a numeric vdo_pin in data/mm/mm_config.json.'
+            elif not re.fullmatch(r'[0-9]+', pin) or not hmac.compare_digest(configured, pin):
+                error = 'Incorrect PIN.'
+            else:
+                session['vdo_access'] = True
+        else:
+            _, error = _unlock_media(database, pin)
+        if not error:
+            if request.args.get('next') == 'update':
+                return redirect(url_for('routes_mm.mm_update', database=database))
+            ticket = os.urandom(24).hex()
+            session[f'{database}_library_tickets'] = (saved_tickets if isinstance(saved_tickets, list) else [])[-7:] + [ticket]
+            arguments = {key: request.args[key] for key in ('playlist', 'category', 'artist', 'tags', 'search', 'page')
+                         if key in request.args}
+            arguments['library_ticket'] = ticket
+            return redirect(url_for(f'routes_mm.mm_{database}', **arguments))
+    return render_template('mm/x_pin.html', error=error, media_label=label), 403 if error else 200
+
+
+@routes_mm.route('/mm/vdo', methods=['GET', 'POST'])
 def mm_vdo():
-    return _render_media_library('local', 'vdo')
+    return _render_protected_library('vdo', 'VDO')
 
 @routes_mm.route('/mm/mov', methods=['GET', 'POST'])
 def mm_mov():
-    if request.method == 'GET' and _media_access_valid('mov'):
-        return _render_media_library('local', 'mov')
-    error = ''
-    if request.method == 'POST':
-        token, error = _unlock_media('mov', request.form.get('pin', ''))
-        if token:
-            if request.args.get('next') == 'update':
-                return redirect(url_for('routes_mm.mm_update', database='mov'))
-            return _render_media_library('local', 'mov')
-    return render_template('mm/x_pin.html', error=error, media_label='Movie'), 403 if error else 200
+    return _render_protected_library('mov', 'Movie')
 
 @routes_mm.route('/mm/x', methods=['GET', 'POST'])
 def mm_x():
-    if request.method == 'GET' and _x_access_valid():
-        return _render_media_library('local', 'x')
-    error = ''
-    if request.method == 'POST':
-        token, error = _unlock_x(request.form.get('pin', ''))
-        if token:
-            if request.args.get('next') == 'update':
-                return redirect(url_for('routes_mm.mm_update', database='x'))
-            return _render_media_library('local', 'x')
-    return render_template('mm/x_pin.html', error=error, media_label='X'), 403 if error else 200
+    return _render_protected_library('x', 'X')
 
 def _render_media_library(media_source, local_kind=None):
     db_path = _media_databases()[local_kind][1] if local_kind else None
@@ -1827,6 +1842,7 @@ def _render_media_library(media_source, local_kind=None):
                            media_label='X' if local_kind == 'x' else 'Movies' if local_kind == 'mov' else 'Local Video' if media_source == 'local' else 'YouTube',
                            api_base=f'/mm/api/{local_kind}' if local_kind else '/mm/api/video',
                            stream_endpoint=f'/mm/api/{local_kind}/stream' if local_kind else '',
+                           library_ticket=request.args.get('library_ticket') if local_kind else None,
                            route_endpoint=f'routes_mm.mm_{local_kind}' if local_kind else 'routes_mm.mm_youtube')
 
 def _register_media_download(record, kind, path, info, db_path=None):
@@ -2151,6 +2167,7 @@ def api_update_video_metadata(vid_id):
     title = data.get('title', '').strip()
     artist = data.get('artist', '').strip()
     duration = data.get('duration', 0)
+    clear_artist = data.get('clear_artist') is True
 
     conn = get_db_connection(db_path)
     cursor = conn.cursor()
@@ -2158,11 +2175,11 @@ def api_update_video_metadata(vid_id):
     cursor.execute("""
         UPDATE videos 
         SET title = COALESCE(NULLIF(?, ''), title),
-            artist = COALESCE(NULLIF(?, ''), artist),
+            artist = CASE WHEN ? THEN '' ELSE COALESCE(NULLIF(?, ''), artist) END,
             duration = CASE WHEN ? > 0 THEN ? ELSE duration END,
             is_new = 0
         WHERE id = ?
-    """, (title, artist, duration, duration, vid_id))
+    """, (title, clear_artist, artist, duration, duration, vid_id))
 
     conn.commit()
     conn.close()
@@ -2344,6 +2361,28 @@ def configure_routes_mm(app, socketio):
         _save_remote_state(state)
         socketio.emit('media_state', {'state': _display_state(state), 'command': 'load'})
 
+    @socketio.on('media_playback_error')
+    def media_playback_error(data):
+        data = data if isinstance(data, dict) else {}
+        try:
+            revision = int(data.get('revision', -1))
+        except (TypeError, ValueError):
+            return
+        errors = {
+            'network': 'TV could not load the video from the server.',
+            'decode': 'TV could not decode the video.',
+            'unsupported': 'TV does not support this video format.',
+            'blocked': 'TV blocked playback.',
+            'playback': 'TV could not start playback.',
+            'youtube': 'YouTube playback failed on the TV.',
+        }
+        code = data.get('code')
+        if not isinstance(code, str) or code not in errors:
+            return
+        state = _get_remote_state()
+        if state['media_id'] and revision == int(state['revision']):
+            socketio.emit('media_playback_error', {'revision': revision, 'error': errors[code]})
+
     @socketio.on('media_progress')
     def media_progress(data):
         data = data if isinstance(data, dict) else {}
@@ -2373,5 +2412,6 @@ def configure_routes_mm(app, socketio):
             'position': state['position'],
             'duration': state['duration'],
             'paused': state['paused'],
+            'playing': data.get('playing') is True,
             'revision': state['revision']
         })

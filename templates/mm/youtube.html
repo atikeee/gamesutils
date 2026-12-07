@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Atiq's {{ media_label }} Player</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/mm.css') }}?v=13">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/mm.css') }}?v=15">
     <!-- Google Cast SDK -->
     {% if media_source != 'local' %}
     <script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
@@ -12,7 +12,7 @@
 </head>
 <body>
     <div class="mm-container" id="appContainer" data-page="{{ page }}" data-total-pages="{{ total_pages }}" data-playlist="{{ selected_playlist }}"
-            data-playlist-options='{{ all_playlists | tojson }}' data-category-options='{{ all_categories | tojson }}'
+            data-playlist-options='{{ all_playlists | tojson }}' data-category-options='{{ all_categories | tojson }}' data-artist-options='{{ artists | tojson }}'
             data-source-type="{{ media_source }}" data-api-base="{{ api_base }}" data-database="{{ media_kind or 'youtube' }}">
         <!-- Main Two-Column View -->
         <div class="mm-main-layout">
@@ -40,6 +40,7 @@
                             {% endfor %}
                         </select>
                         <form class="media-search" action="{{ url_for(route_endpoint) }}" method="get" role="search">
+                            {% if library_ticket %}<input type="hidden" name="library_ticket" value="{{ library_ticket }}">{% endif %}
                             <input type="hidden" name="playlist" value="{{ selected_playlist }}">
                             <input type="hidden" name="category" value="{{ selected_category }}">
                             <input type="hidden" name="artist" value="{{ selected_artist }}">
@@ -57,7 +58,7 @@
                                 {% else %}
                                     {% set new_tags = (selected_tags + [t.name]) | list %}
                                 {% endif %}
-                                <a href="{{ url_for(route_endpoint, playlist=selected_playlist, category=selected_category or None, artist=selected_artist or None, tags=new_tags|join(','), search=search or None) }}"
+                                <a href="{{ url_for(route_endpoint, playlist=selected_playlist, category=selected_category or None, artist=selected_artist or None, tags=new_tags|join(','), search=search or None, library_ticket=library_ticket) }}"
                                    class="tag-chip {% if is_selected %}active{% endif %}" data-tag="{{ t.name }}">
                                     {{ t.name }} <span class="tag-count">{{ t.count }}</span>
                                 </a>
@@ -117,6 +118,13 @@
                             <button class="ctrl-btn" id="nextChapterBtn" type="button" title="Next chapter (.)" aria-label="Next chapter">&#8677;</button>
                             <button class="ctrl-btn" id="nextTrackBtn" type="button" title="Next video (N)" aria-label="Next video">&#9197;</button>
                         </div>
+                        <div class="tv-seek" id="tvSeekBar" hidden>
+                            <input type="range" id="tvSeek" min="0" max="1" value="0" step="1" aria-label="TV playback position" disabled>
+                            <span id="tvSeekTime">0:00 / 0:00</span>
+                        </div>
+                        <div class="media-identity">
+                            <span class="inline-edit" id="titleEdit" data-field="title" data-value="{{ initial_vid.title or '' }}" tabindex="0" role="button" title="Edit title" aria-label="Edit title">{{ initial_vid.title }}</span>
+                        </div>
 
                         <!-- Active Video Managers (title/artist already shown on the video) -->
                         <div class="active-video-meta">
@@ -130,6 +138,7 @@
                                     <span class="inline-edit {% if not initial_vid.category %}empty{% endif %}" id="categoryEdit" data-field="category"
                                           data-value="{{ initial_vid.category or '' }}" tabindex="0" role="button"
                                           title="Category — click to change">{{ initial_vid.category or '+ category' }}</span>
+                                    <span class="inline-edit {% if not initial_vid.artist %}empty{% endif %}" id="artistEdit" data-field="artist" data-value="{{ initial_vid.artist or '' }}" tabindex="0" role="button" title="Edit artist" aria-label="Edit artist">{{ initial_vid.artist or '+ artist' }}</span>
                                 </div>
 
                                 <!-- Tag Manager with Predictive Autocomplete from Playlist -->
@@ -224,7 +233,7 @@
                             {% if v.tag_list or v.fav %}
                             <div class="item-tags">
                                 {% if v.fav %}<span class="mini-tag" data-tag="fav">fav</span>{% endif %}
-                                {% for tag in v.tag_list.split(',')[:3] %}
+                                {% for tag in (v.tag_list or '').split(',')[:3] if tag %}
                                     <span class="mini-tag" data-tag="{{ tag }}">{{ tag }}</span>
                                 {% endfor %}
                             </div>
@@ -252,14 +261,14 @@
                     {% set cat_param = selected_category or None %}
                     
                     {% if page > 1 %}
-                        <a href="{{ url_for(route_endpoint, page=page-1, playlist=selected_playlist, category=cat_param, artist=selected_artist or None, tags=tags_param, search=search or None) }}" class="arrow-btn" title="Previous Page">&laquo;</a>
+                        <a href="{{ url_for(route_endpoint, page=page-1, playlist=selected_playlist, category=cat_param, artist=selected_artist or None, tags=tags_param, search=search or None, library_ticket=library_ticket) }}" class="arrow-btn" title="Previous Page">&laquo;</a>
                     {% else %}
                         <span class="arrow-btn disabled">&laquo;</span>
                     {% endif %}
 
                     <div class="pagination-scroll-track" id="pageScrollTrack">
                         {% for p in range(1, total_pages + 1) %}
-                            <a href="{{ url_for(route_endpoint, page=p, playlist=selected_playlist, category=cat_param, artist=selected_artist or None, tags=tags_param, search=search or None) }}"
+                            <a href="{{ url_for(route_endpoint, page=p, playlist=selected_playlist, category=cat_param, artist=selected_artist or None, tags=tags_param, search=search or None, library_ticket=library_ticket) }}"
                                class="page-num-pill {% if p == page %}active{% endif %}"
                                data-page-num="{{ p }}">
                                 {{ p }}
@@ -268,7 +277,7 @@
                     </div>
 
                     {% if page < total_pages %}
-                        <a href="{{ url_for(route_endpoint, page=page+1, playlist=selected_playlist, category=cat_param, artist=selected_artist or None, tags=tags_param, search=search or None) }}" class="arrow-btn" title="Next Page">&raquo;</a>
+                        <a href="{{ url_for(route_endpoint, page=page+1, playlist=selected_playlist, category=cat_param, artist=selected_artist or None, tags=tags_param, search=search or None, library_ticket=library_ticket) }}" class="arrow-btn" title="Next Page">&raquo;</a>
                     {% else %}
                         <span class="arrow-btn disabled">&raquo;</span>
                     {% endif %}
@@ -351,7 +360,7 @@
     {% endif %}
     <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
-    <script src="{{ url_for('static', filename='js/mm_common.js') }}?v=2"></script>
-    <script src="{{ url_for('static', filename='js/mm_youtube.js') }}?v=9"></script>
+    <script src="{{ url_for('static', filename='js/mm_common.js') }}?v=4"></script>
+    <script src="{{ url_for('static', filename='js/mm_youtube.js') }}?v=12"></script>
 </body>
 </html>

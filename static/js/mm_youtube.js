@@ -38,6 +38,9 @@ let tvSocket = null;
 let tvState = null;
 let tvAccessToken = null;
 let pendingTvTransfer = null;
+let tvAwaitingRevision = null;
+let tvPlaybackMessage = '';
+let tvConfirmationTimer = null;
 document.body.classList.toggle('tv-mode', tvMode);
 
 // Ensure YouTube API Script is loaded
@@ -202,11 +205,15 @@ function checkAndUpdateMetadata(activeCard) {
                 .then(r => r.json())
                 .then(res => {
                     if (res && res.success) {
-                        activeCard.setAttribute('data-is-new', '0');
-                        document.getElementById('overlayTitle').textContent = title;
-                        document.getElementById('overlayArtist').textContent = artist;
+                        if (activeCard.getAttribute('data-id') === dbId) {
+                            activeCard.setAttribute('data-is-new', '0');
+                            document.getElementById('overlayTitle').textContent = title;
+                            document.getElementById('overlayArtist').textContent = artist;
+                            renderInlineValue(document.getElementById('titleEdit'), title);
+                            renderInlineValue(document.getElementById('artistEdit'), artist);
+                        }
 
-                        const curItem = playlistItems[currentTrackIndex];
+                        const curItem = playlistItems.find(item => item.getAttribute('data-id') === dbId);
                         if (curItem) {
                             curItem.setAttribute('data-is-new', '0');
                             curItem.setAttribute('data-title', title);
@@ -239,8 +246,12 @@ function onPlayerError(event) {
 function loadTrackByIndex(index, autoPlay = true, syncOnly = false) {
     playlistItems = Array.from(document.querySelectorAll('.playlist-item'));
     if (!playlistItems.length || index < 0 || index >= playlistItems.length) return;
-    currentTrackIndex = index;
     const targetItem = playlistItems[index];
+    if (tvMode && !syncOnly) {
+        if (autoPlay) sendTvCommand('load', { media_id: Number(targetItem.dataset.id), database: MEDIA_DATABASE, queue: tvQueue() });
+        return;
+    }
+    currentTrackIndex = index;
 
     const vidId = targetItem.getAttribute('data-video-id');
     const mediaUrl = targetItem.getAttribute('data-url');
@@ -266,6 +277,8 @@ function loadTrackByIndex(index, autoPlay = true, syncOnly = false) {
 
     if (oTitle) oTitle.textContent = title;
     if (oArtist) oArtist.textContent = artist;
+    renderInlineValue(document.getElementById('titleEdit'), title || '');
+    renderInlineValue(document.getElementById('artistEdit'), artist || '');
     renderInlineValue(document.getElementById('playlistEdit'), playlist);
     renderInlineValue(document.getElementById('categoryEdit'), targetItem.getAttribute('data-category') || '');
 
@@ -282,10 +295,7 @@ function loadTrackByIndex(index, autoPlay = true, syncOnly = false) {
 
     parseChaptersFromItem(targetItem);
 
-    if (tvMode) {
-        if (!syncOnly && autoPlay) sendTvCommand('load', { media_id: Number(dbId), database: MEDIA_DATABASE, queue: tvQueue() });
-        return;
-    }
+    if (tvMode) return;
     if (autoPlay) {
         localStorage.setItem('mm_continuous_play', 'true');
     }
@@ -546,21 +556,33 @@ function commitInlineEdit(el, value, previous) {
     if (!dbId) return renderInlineValue(el, previous);
 
     renderInlineValue(el, value);
-    fetch(mediaApi(`/${dbId}/${field}`), {
+    const metadataField = field === 'title' || field === 'artist';
+    fetch(mediaApi(`/${dbId}/${metadataField ? 'update_metadata' : field}`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [field]: value })
+        body: JSON.stringify({ [field]: value, ...(field === 'artist' && !value ? { clear_artist: true } : {}) })
     })
     .then(r => r.json())
     .then(data => {
         if (!data.success) throw new Error(data.error || `Failed to update ${field}.`);
-        const item = playlistItems[currentTrackIndex];
-        if (item && item.getAttribute('data-id') === dbId) item.setAttribute(`data-${field}`, value);
+        const item = playlistItems.find(entry => entry.getAttribute('data-id') === dbId);
+        if (item) {
+            item.setAttribute(`data-${field}`, value);
+            if (metadataField) {
+                item.dataset.isNew = '0';
+                const text = item.querySelector(field === 'title' ? '.item-title' : '.item-artist');
+                if (text) text.textContent = value;
+                if (document.getElementById('activeVideoCard')?.getAttribute('data-id') === dbId) {
+                    document.getElementById(field === 'title' ? 'overlayTitle' : 'overlayArtist').textContent = value;
+                    document.getElementById('activeVideoCard').dataset.isNew = '0';
+                }
+            }
+        }
         addInlineOption(field, value);
     })
     .catch(err => {
         console.warn(`[${field}] update error:`, err);
-        renderInlineValue(el, previous);
+        if (document.getElementById('activeVideoCard')?.getAttribute('data-id') === dbId) renderInlineValue(el, previous);
         alert(err.message || `Failed to update ${field}.`);
     });
 }
@@ -650,6 +672,10 @@ function sendTvCommand(action, data = {}) {
         document.getElementById('playbackStatus').textContent = 'TV connection unavailable.';
         return false;
     }
+    if (action === 'load') {
+        tvPlaybackMessage = '';
+        document.getElementById('playbackStatus').textContent = 'Requesting TV playback...';
+    }
     tvSocket.emit('media_control', { action, ...data, x_token: tvAccessToken });
     return true;
 }
@@ -664,15 +690,27 @@ function formatPlaybackTime(value) {
 function renderTvState() {
     const status = document.getElementById('playbackStatus');
     if (!tvMode) return;
+    const seek = document.getElementById('tvSeek');
+    const seekTime = document.getElementById('tvSeekTime');
+    const duration = Math.max(0, Number(tvState?.duration) || 0);
+    if (seek) {
+        seek.disabled = !tvSocket?.connected || !tvState?.media_id || tvState.database_name !== MEDIA_DATABASE || duration <= 0;
+        seek.max = String(Math.max(duration, 1));
+        if (!tvSeekDragging) {
+            seek.value = String(Math.min(Number(tvState?.position) || 0, duration));
+            seekTime.textContent = `${formatPlaybackTime(seek.value)} / ${formatPlaybackTime(duration)}`;
+        }
+    }
     if (!tvSocket?.connected) {
         status.textContent = 'TV connection unavailable.';
         return;
     }
     if (!tvState?.media_id) {
-        status.textContent = 'TV: Waiting for media selection';
+        status.textContent = tvPlaybackMessage || 'TV: Waiting for media selection';
         return;
     }
-    status.textContent = `TV: ${tvState.title || 'Untitled'} | ${formatPlaybackTime(tvState.position)} / ${formatPlaybackTime(tvState.duration)}${tvState.paused ? ' | Paused' : ''}`;
+    const message = tvPlaybackMessage || (tvAwaitingRevision === tvState.revision ? 'Waiting for TV playback...' : '');
+    status.textContent = `TV: ${tvState.title || 'Untitled'} | ${formatPlaybackTime(tvState.position)} / ${formatPlaybackTime(tvState.duration)}${tvState.paused ? ' | Paused' : ''}${message ? ` | ${message}` : ''}`;
     setPlaybackButtonState(!tvState.paused);
 }
 
@@ -687,6 +725,8 @@ async function getTvAccess() {
     tvAccessToken = result.access_token;
 }
 
+let tvSeekDragging = false;
+
 function setupTvPlayback() {
     const modeButton = document.getElementById('tvModeBtn');
     const status = document.getElementById('playbackStatus');
@@ -694,16 +734,55 @@ function setupTvPlayback() {
         modeButton.setAttribute('aria-pressed', String(tvMode));
         modeButton.title = tvMode ? 'Switch to local playback' : 'Switch to TV playback';
         modeButton.setAttribute('aria-label', modeButton.title);
+        const seekBar = document.getElementById('tvSeekBar');
+        if (seekBar) seekBar.hidden = !tvMode;
     };
     setModeButton();
+    const seek = document.getElementById('tvSeek');
+    seek?.addEventListener('input', () => {
+        tvSeekDragging = true;
+        document.getElementById('tvSeekTime').textContent = `${formatPlaybackTime(seek.value)} / ${formatPlaybackTime(seek.max)}`;
+    });
+    seek?.addEventListener('change', () => {
+        tvSeekDragging = false;
+        if (!seek.disabled && sendTvCommand('seek', { position: Number(seek.value) })) tvState.position = Number(seek.value);
+        renderTvState();
+    });
     if (typeof io === 'function') {
         tvSocket = io();
         tvSocket.on('connect', () => { tvSocket.emit('media_join'); if (tvMode) renderTvState(); });
         tvSocket.on('disconnect', () => { if (tvMode) renderTvState(); });
-        tvSocket.on('media_error', result => { pendingTvTransfer = null; status.textContent = result.error || 'TV playback error.'; });
+        tvSocket.on('media_error', result => {
+            pendingTvTransfer = null;
+            tvAwaitingRevision = null;
+            window.clearTimeout(tvConfirmationTimer);
+            tvPlaybackMessage = result.error || 'TV playback error.';
+            if (tvMode) renderTvState();
+            else status.textContent = tvPlaybackMessage;
+        });
+        tvSocket.on('media_playback_error', result => {
+            if (!tvMode || result.revision !== tvState?.revision) return;
+            tvAwaitingRevision = null;
+            window.clearTimeout(tvConfirmationTimer);
+            tvPlaybackMessage = result.error || 'TV playback failed.';
+            renderTvState();
+        });
         tvSocket.on('media_state', payload => {
             tvState = payload.state || payload;
             if (!tvMode) return;
+            if (payload.command === 'load') {
+                tvPlaybackMessage = '';
+                tvAwaitingRevision = tvState.revision;
+                window.clearTimeout(tvConfirmationTimer);
+                tvConfirmationTimer = window.setTimeout(() => {
+                    if (!tvMode || tvAwaitingRevision !== tvState?.revision) return;
+                    tvPlaybackMessage = 'TV has not confirmed playback.';
+                    renderTvState();
+                }, 15000);
+            } else if (payload.command === 'pause') {
+                tvAwaitingRevision = null;
+                window.clearTimeout(tvConfirmationTimer);
+            }
             if (pendingTvTransfer && payload.command === 'load' && tvState.database_name === MEDIA_DATABASE
                 && tvState.media_id === pendingTvTransfer.mediaId) pendingTvTransfer.revision = tvState.revision;
             if (tvState.database_name === MEDIA_DATABASE) {
@@ -715,6 +794,11 @@ function setupTvPlayback() {
         tvSocket.on('media_progress', progress => {
             if (!tvState || progress.revision !== tvState.revision) return;
             Object.assign(tvState, progress);
+            if (progress.playing && tvAwaitingRevision === progress.revision) {
+                tvAwaitingRevision = null;
+                tvPlaybackMessage = '';
+                window.clearTimeout(tvConfirmationTimer);
+            }
             if (tvMode && pendingTvTransfer?.revision === progress.revision) {
                 const transfer = pendingTvTransfer;
                 pendingTvTransfer = null;
@@ -771,6 +855,9 @@ function setupTvPlayback() {
                 if (sameItem && !state.paused) sendTvCommand('pause');
                 pendingTvTransfer = null;
                 tvMode = false;
+                tvAwaitingRevision = null;
+                tvPlaybackMessage = '';
+                window.clearTimeout(tvConfirmationTimer);
                 document.body.classList.remove('tv-mode');
                 sessionStorage.setItem('mm_player_tv_mode', 'false');
                 status.textContent = '';

@@ -192,8 +192,6 @@ def visual_activity_details(message, details=None):
                            if message.lower().startswith('played ' + name) or message.lower().startswith('played ' + name.replace('_', ' '))), None)
             if played:
                 result['card'] = played
-    elif result.get('action') == 'dropped' and not result['cards']:
-        result['action'] = 'progress_drop'
     target = details.get('target_name')
     if isinstance(target, str):
         result['target_name'] = short_player_name(target)
@@ -207,7 +205,18 @@ def visual_activity_details(message, details=None):
     deck = details.get('deck')
     if deck in ('politics', 'trade', 'science'):
         result['deck'] = deck
+    if details.get('discard_reason') == 'make_room':
+        result['discard_reason'] = 'make_room'
     return result
+
+
+def is_catan2_activity_noise(message, details):
+    if re.search(r'\b(?:undo|undid|undone)\b', message, re.I):
+        return True
+    action = details.get('action')
+    if action == 'dropped' and not details.get('cards'):
+        return True
+    return action == 'progress_drop' and not details.get('deck') and details.get('discard_reason') != 'make_room'
 
 
 def normalize_legacy_hand_resources(play_state):
@@ -229,6 +238,9 @@ def append_catan2_activity(play_state, player_id, message, kind='action', **deta
     player = play_state.get(player_id)
     if not isinstance(player, dict) or not isinstance(message, str) or not message.strip():
         return
+    visual_details = visual_activity_details(message, details)
+    if is_catan2_activity_noise(message, visual_details):
+        return
     entries = play_state.get('activityLog')
     if not isinstance(entries, list):
         entries = []
@@ -237,7 +249,7 @@ def append_catan2_activity(play_state, player_id, message, kind='action', **deta
         'player': str(player.get('playerName') or player_id).strip()[:5],
         'message': message.strip(),
         'kind': kind,
-        **visual_activity_details(message, details),
+        **visual_details,
     })
     play_state['activityLog'] = entries
 
@@ -258,12 +270,15 @@ def record_catan2_activity(play_state, player_id, message, kind='action', **deta
         player = (play_state or {}).get(player_id) or {}
         if not isinstance(message, str) or not message.strip():
             return load_catan2_activity_log(play_state)
+        visual_details = visual_activity_details(message, details)
+        if is_catan2_activity_noise(message, visual_details):
+            return load_catan2_activity_log(play_state)
         entry = {
             'pid': player_id,
             'player': str(player.get('playerName') or player_id).strip()[:5],
             'message': message.strip(),
             'kind': kind,
-            **visual_activity_details(message, details),
+            **visual_details,
         }
         entries = db_append_activity_entry(entry)
         if isinstance(play_state, dict):
@@ -883,15 +898,17 @@ def configure_routes_catan2(app, socketio):
                 return jsonify(status='error', message='It is not your pending robber move.'), 409
         else:
             state = json.loads(load_play_state_from_json() or '{}')
+        move_mode = state.get('_robberMoveMode')
         state['robber'] = {'q': position['q'], 'r': position['r']}
         state['_robberMoveAvailable'] = False
         state['_robberMovePlayerId'] = None
+        state['_robberMoveMode'] = None
         if player_id and isinstance(position.get('_undoStack'), list):
             state['_undoStack'] = position['_undoStack'][-3:]
         if not save_play_state_to_json(json.dumps(state)):
             return jsonify(status='error', message='Failed to save robber position.'), 500
         socketio.emit('catan2_update')
-        return jsonify(status='success', robber=state['robber'], robber_move_available=state['_robberMoveAvailable'])
+        return jsonify(status='success', robber=state['robber'], robber_move_available=state['_robberMoveAvailable'], robber_move_mode=move_mode)
 
     @app.route('/catan2/save_play_state', methods=['POST'])
     @catan2_state_locked
@@ -1182,7 +1199,10 @@ def configure_routes_catan2(app, socketio):
             )
         elif action == 'drop_progress_card':
             dropped_name = str(info.get('dropped_card') or 'progress card').replace('_', ' ').title()
-            entries = record_catan2_activity(state, player_id, f'dropped {dropped_name}', 'action', action='progress_drop')
+            entries = record_catan2_activity(
+                state, player_id, f'dropped {dropped_name}', 'action',
+                action='progress_drop', deck=progress_card_deck_name(info.get('dropped_card'))
+            )
 
         if entries is not None:
             socketio.emit('catan2_activity_log_broadcast', {'entries': entries})
@@ -2086,6 +2106,7 @@ def configure_routes_catan2(app, socketio):
         } if robber_move_available else {}
         state['_robberMoveAvailable'] = robber_move_available
         state['_robberMovePlayerId'] = current_player_id if robber_move_available else None
+        state['_robberMoveMode'] = None
         event_die = random.choice(CITIES_AND_KNIGHTS_EVENT_DIE)
         state['lastDiceRoll'] = {'dice': dice, 'event_die': event_die, 'player': current_player_id,
                      'player_name': short_player_name(state.get(current_player_id, {}).get('playerName'))}

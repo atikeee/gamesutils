@@ -870,20 +870,28 @@ def execute_hand_transaction_db(action, player_id, cards=None, target_id=None, r
         result_info = {"player_id": player_id, "player_name": player_name, "action": action}
 
         if action == "pick":
-            valid_cards = [c for c in cards if isinstance(c, str)]
-            if not valid_cards:
-                return False, "No cards selected to pick.", {}
+            if not isinstance(cards, list) or not cards or any(
+                not isinstance(card, str) or card not in
+                ("wood", "brick", "rock", "sheep", "hay", "paper", "cloth", "coin")
+                for card in cards
+            ):
+                return False, "Select valid resource or commodity cards.", {}
+            valid_cards = cards
             player_hand.extend(valid_cards)
             conn.execute(
                 "UPDATE players SET hand_json = ? WHERE player_id = ?",
                 (json.dumps(player_hand), player_id),
             )
+            stored = conn.execute("SELECT hand_json FROM players WHERE player_id = ?", (player_id,)).fetchone()
+            if not stored or json.loads(stored["hand_json"]) != player_hand:
+                raise RuntimeError("Card pick verification failed; changes rolled back.")
             if record_undo:
                 record_player_action_db(player_id, "pick", f"took {len(valid_cards)} cards", {"cards": valid_cards}, conn=conn)
                 
 
             result_info["cards"] = dict(Counter(valid_cards))
             result_info["count"] = len(valid_cards)
+            result_info["verified"] = True
 
         elif action in ("drop", "give"):
             if not isinstance(cards, list) or not cards or any(
@@ -971,6 +979,12 @@ def execute_hand_transaction_db(action, player_id, cards=None, target_id=None, r
                 "UPDATE players SET hand_json = ? WHERE player_id = ?",
                 (json.dumps(target_hand), target_id),
             )
+            for affected_id, expected_hand in ((player_id, player_hand), (target_id, target_hand)):
+                stored = conn.execute(
+                    "SELECT hand_json FROM players WHERE player_id = ?", (affected_id,)
+                ).fetchone()
+                if not stored or json.loads(stored["hand_json"]) != expected_hand:
+                    raise RuntimeError("Card transaction verification failed; changes rolled back.")
             if record_undo:
                 record_player_action_db(player_id, "steal", f"stole from {t_row['player_name']}", {
                     "stolen_card": stolen_card,
@@ -980,6 +994,7 @@ def execute_hand_transaction_db(action, player_id, cards=None, target_id=None, r
             result_info["stolen_card"] = stolen_card
             result_info["target_id"] = target_id
             result_info["target_name"] = t_row["player_name"]
+            result_info["verified"] = True
 
         elif action == "spy":
             if target_id not in {f"player{i}" for i in range(1, 5)} or target_id == player_id:

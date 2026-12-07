@@ -92,6 +92,10 @@ body {
 .media-search .icon-btn { flex: 0 0 34px; }
 #playbackStatus:empty { display: none; }
 #playbackStatus { margin: 0 0 10px; color: #b7c8bd; overflow-wrap: anywhere; }
+#tvSeekBar { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+#tvSeekBar[hidden] { display: none; }
+#tvSeek { flex: 1 1 auto; min-width: 0; accent-color: #00c853; }
+#tvSeekTime { flex: 0 0 auto; color: #b7c8bd; font-size: .8rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #tvModeBtn[aria-pressed="true"] { background: #00c853; color: #0f0f0f; }
 
 .icon-btn {
@@ -397,6 +401,11 @@ body.audio-mode .audio-player-overlay {
     font-weight: 600;
     margin-right: 4px;
 }
+
+#appContainer .media-identity { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; min-width: 0; }
+#appContainer .media-identity .inline-edit { max-width: 100%; text-transform: none; overflow-wrap: anywhere; }
+#appContainer #titleEdit.editing { flex: 1 1 100%; }
+#appContainer #titleEdit .inline-edit-input { box-sizing: border-box; width: 100%; height: auto; min-height: 32px; max-height: 40vh; overflow-y: auto; resize: none; overflow-wrap: anywhere; }
 
 /* Playlist / Category: value is the control; click to edit */
 .meta-fields-row {
