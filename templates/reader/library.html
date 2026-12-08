@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Library</title>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Literata:wght@400;500;600&display=swap" rel="stylesheet">
+    <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+    <style>
+        :root { --ink:#202824; --muted:#606b65; --paper:#f5f7f5; --accent:#27654e; --line:#d6ded8; }
+        * { box-sizing:border-box; letter-spacing:0; }
+        body { margin:0; color:var(--ink); background:var(--paper); font-family:'DM Sans',sans-serif; }
+        a { color:inherit; }
+        button,select { font:inherit; }
+        button,a,select { -webkit-tap-highlight-color:transparent; }
+        :focus-visible { outline:3px solid #4b9675; outline-offset:3px; }
+        .shell { max-width:1160px; margin:auto; padding:32px 24px; }
+        header { display:flex; align-items:center; justify-content:space-between; gap:20px; border-bottom:1px solid var(--line); padding-bottom:24px; }
+        h1 { font-family:'Literata',serif; font-size:32px; font-weight:500; margin:8px 0 0; }
+        .home { color:var(--muted); font-size:13px; text-decoration:none; }
+        .tools { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+        .button { display:inline-flex; align-items:center; justify-content:center; gap:8px; border:1px solid var(--line); background:white; color:var(--ink); padding:10px 14px; border-radius:4px; text-decoration:none; cursor:pointer; min-height:44px; }
+        .button.primary { background:var(--accent); color:white; border-color:var(--accent); }
+        svg { width:18px; height:18px; flex-shrink:0; }
+        .filters { display:flex; gap:16px; flex-wrap:wrap; align-items:end; padding:24px 0; }
+        label { display:grid; gap:6px; font-size:12px; color:var(--muted); }
+        select { min-width:170px; max-width:100%; height:42px; padding:0 32px 0 12px; border:1px solid var(--line); border-radius:4px; background:white; color:var(--ink); }
+        .count { color:var(--muted); font-size:13px; margin:0 0 16px; }
+        .grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:18px; }
+        .book { min-width:0; background:white; border:1px solid var(--line); border-radius:6px; overflow:hidden; text-decoration:none; transition:transform .16s,border-color .16s; }
+        .book:hover { transform:translateY(-3px); border-color:var(--accent); }
+        .cover { aspect-ratio:1.7; display:flex; align-items:end; padding:18px; border-bottom:1px solid var(--line); background:repeating-linear-gradient(0deg,transparent,transparent 19px,#ffffff35 20px),#d6e6dc; color:#254e3c; }
+        .book:nth-child(4n+2) .cover { background-color:#e7dfe9; color:#604765; }
+        .book:nth-child(4n+3) .cover { background-color:#e3e8ee; color:#3c566c; }
+        .book:nth-child(4n+4) .cover { background-color:#f1dfd8; color:#805544; }
+        .cover svg { width:36px; height:36px; }
+        .details { padding:18px; }
+        .category { color:var(--muted); font-size:11px; text-transform:uppercase; overflow-wrap:anywhere; }
+        h2 { font-family:'Literata',serif; font-weight:500; font-size:18px; line-height:1.4; margin:9px 0 12px; overflow-wrap:anywhere; }
+        .meta { font-size:12px; color:var(--muted); overflow-wrap:anywhere; margin:6px 0; }
+        .resume { display:inline-block; color:var(--accent); background:#edf5ef; padding:5px 7px; font-size:11px; border-radius:3px; margin-top:12px; }
+        .pagination { display:flex; justify-content:center; align-items:center; gap:18px; margin-top:30px; font-size:13px; }
+        .disabled { opacity:.4; pointer-events:none; }
+        .empty { padding:70px 0; text-align:center; color:var(--muted); border-top:1px solid var(--line); }
+        dialog { width:min(420px,calc(100% - 32px)); border:1px solid var(--line); border-radius:6px; padding:24px; color:var(--ink); }
+        dialog::backdrop { background:#14241dcc; }
+        .dialog-header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+        .dialog-header h2 { font-family:'DM Sans',sans-serif; font-size:20px; }
+        .icon { padding:10px; width:44px; }
+        input { width:100%; padding:12px; border:1px solid var(--line); border-radius:4px; font:inherit; margin-top:8px; }
+        #addBookForm { display:grid; gap:12px; }
+        #addBookForm input { margin-top:0; min-width:0; }
+        #addBookForm input[type="file"] { font-size:12px; }
+        .checkbox { display:flex; align-items:center; gap:8px; }
+        .checkbox input { width:18px; height:18px; flex-shrink:0; }
+        #addBookForm .dialog-actions { margin-top:0; justify-content:flex-end; }
+        .button:disabled { opacity:.5; cursor:default; }
+        .dialog-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:20px; }
+        .error { font-size:13px; color:#a12f32; min-height:20px; }
+        @media(max-width:900px) { .grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+        @media(max-width:650px) { .shell { padding:20px 16px; } .grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; } .filters { gap:12px; } .filters label { flex:1 1 140px; min-width:0; } select { width:100%; min-width:0; } .details { padding:12px; } h2 { font-size:16px; } header { align-items:start; } .tools .button { padding:10px; } }
+        @media(prefers-reduced-motion:reduce) { .book { transition:none; } }
+    </style>
+</head>
+<body data-csrf-token="{{ csrf_token }}" data-add-book-url="{{ url_for('reader.add_book') }}" data-unlock-url="{{ url_for('reader.unlock_category') }}" data-unlock-required="{{ 'true' if needs_unlock else 'false' }}" data-unlock-redirect="{{ url_for('reader.library', category=(filters.category if needs_unlock else 'p')) }}">
+    <main class="shell">
+        <header>
+            <div><a class="home" href="/index">Game Hub</a><h1>Library</h1></div>
+            <div class="tools">
+                <button class="button primary" id="addBookButton" type="button"><i data-lucide="plus" aria-hidden="true"></i>Add Book</button>
+                {% if unlocked %}<span class="meta">Protected collection unlocked</span>
+                {% else %}<button class="button" id="unlockButton" type="button"><i data-lucide="lock-keyhole" aria-hidden="true"></i>Protected</button>{% endif %}
+            </div>
+        </header>
+        <form class="filters" method="get">
+            <label>Category<select name="category" id="category" required>{% for item in categories %}<option value="{{ item }}" {% if filters.category == item %}selected{% endif %}>{{ item }}{{ ' (protected)' if item == 'p' else '' }}</option>{% endfor %}</select></label>
+            <label>Subcategory<select name="subcategory"><option value="">All subcategories</option>{% for item in subcategories %}<option value="{{ item }}" {% if filters.subcategory == item %}selected{% endif %}>{{ item }}</option>{% endfor %}</select></label>
+            <label>Tag<select name="tag"><option value="">All tags</option>{% for item in tags %}<option value="{{ item }}" {% if filters.tag == item %}selected{% endif %}>{{ item }}</option>{% endfor %}</select></label>
+            <button class="button" type="submit" title="Apply filters" aria-label="Apply filters"><i data-lucide="filter" aria-hidden="true"></i>Filter</button>
+            {% if filters.category != 'book' or filters.subcategory or filters.tag %}<a class="home" href="{{ url_for('reader.library') }}">Clear</a>{% endif %}
+        </form>
+        <p class="count">{{ total }} book{{ '' if total == 1 else 's' }}</p>
+        <section class="grid" aria-label="Books">
+            {% for book in books %}
+            <a class="book" href="{{ url_for('reader.reader', book_id=book.id) }}">
+                <div class="cover" aria-hidden="true"><i data-lucide="book-open"></i></div>
+                <div class="details"><div class="category">{{ book.category }}</div><h2>{{ book.title }}</h2>
+                    {% if book.subcategory %}<p class="meta">{{ book.subcategory }}</p>{% endif %}
+                    {% if book.tag %}<p class="meta">{{ book.tag }}</p>{% endif %}
+                    {% if book.marker and book.marker > 1 %}<span class="resume">Resume at Page {{ book.marker }}</span>{% endif %}
+                </div>
+            </a>
+            {% endfor %}
+        </section>
+        {% if not books %}<div class="empty">{{ 'Protected collection locked.' if needs_unlock else 'No books in this collection.' }}</div>{% endif %}
+        <nav class="pagination" aria-label="Library pages">
+            <a class="button {% if page == 1 %}disabled{% endif %}" aria-label="Previous page" {% if page == 1 %}aria-disabled="true" tabindex="-1"{% endif %} href="{{ url_for('reader.library', page=page-1, **filters) }}"><i data-lucide="chevron-left" aria-hidden="true"></i></a>
+            <span>Page {{ page }} of {{ page_count }}</span>
+            <a class="button {% if page == page_count %}disabled{% endif %}" aria-label="Next page" {% if page == page_count %}aria-disabled="true" tabindex="-1"{% endif %} href="{{ url_for('reader.library', page=page+1, **filters) }}"><i data-lucide="chevron-right" aria-hidden="true"></i></a>
+        </nav>
+    </main>
+    <dialog id="addBookDialog" aria-labelledby="addBookTitle">
+        <form id="addBookForm" enctype="multipart/form-data">
+            <div class="dialog-header"><h2 id="addBookTitle">Add Book</h2><button class="button icon" type="button" id="closeAddBook" title="Close" aria-label="Close"><i data-lucide="x" aria-hidden="true"></i></button></div>
+            <label>Book<input type="file" name="file" accept=".epub,.txt,.pdf" required></label>
+            <label>Category<input name="category" list="bookCategories" value="{{ filters.category }}" maxlength="100" required></label>
+            <datalist id="bookCategories">{% for item in categories %}<option value="{{ item }}"></option>{% endfor %}</datalist>
+            <label>Subcategory<input name="subcategory" list="bookSubcategories" maxlength="100"></label>
+            <datalist id="bookSubcategories">{% for item in subcategories %}<option value="{{ item }}"></option>{% endfor %}</datalist>
+            <label>Tags<input name="tag" maxlength="500"></label>
+            {% if unlocked %}<label class="checkbox"><input type="checkbox" name="protected" value="1">Protected</label>{% endif %}
+            <p id="addBookError" class="error" role="alert"></p>
+            <div class="dialog-actions"><button class="button primary" type="submit" id="addBookSubmit"><i data-lucide="upload" aria-hidden="true"></i><span>Add Book</span></button></div>
+        </form>
+    </dialog>
+    <dialog id="unlockDialog" aria-labelledby="unlockTitle">
+        <form id="unlockForm">
+            <div class="dialog-header"><h2 id="unlockTitle">Protected collection</h2><button class="button icon" type="button" id="closeDialog" title="Close" aria-label="Close"><i data-lucide="x" aria-hidden="true"></i></button></div>
+            <label for="password">PIN<input id="password" type="password" inputmode="numeric" pattern="[0-9]+" autocomplete="current-password" maxlength="256" required></label>
+            <p id="unlockError" class="error" role="alert"></p>
+            <div class="dialog-actions"><a href="/mm/x" class="home">Media library</a><button class="button primary" type="submit" id="unlockSubmit">Unlock</button></div>
+        </form>
+    </dialog>
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            if (window.lucide) lucide.createIcons();
+            const config = document.body.dataset;
+            const addDialog = document.getElementById('addBookDialog');
+            document.getElementById('addBookButton').addEventListener('click', () => {
+                document.getElementById('addBookError').textContent = '';
+                addDialog.showModal();
+            });
+            document.getElementById('closeAddBook').addEventListener('click', () => addDialog.close());
+            document.getElementById('addBookForm').addEventListener('submit', async event => {
+                event.preventDefault();
+                const button = document.getElementById('addBookSubmit');
+                const error = document.getElementById('addBookError');
+                button.disabled = true; button.querySelector('span').textContent = 'Adding...'; error.textContent = '';
+                try {
+                    const response = await fetch(config.addBookUrl, {
+                        method:'POST', headers:{'X-CSRF-Token':config.csrfToken}, body:new FormData(event.target)
+                    });
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(data.error || data.message || 'Could not add book.');
+                    location.href = data.library_url;
+                } catch (failure) { error.textContent = failure.message; }
+                finally { button.disabled = false; button.querySelector('span').textContent = 'Add Book'; }
+            });
+            const dialog = document.getElementById('unlockDialog');
+            document.getElementById('unlockButton')?.addEventListener('click', () => dialog.showModal());
+            document.getElementById('closeDialog').addEventListener('click', () => dialog.close());
+            document.getElementById('category').addEventListener('change', (event) => {
+                event.target.form.elements.subcategory.value = '';
+                event.target.form.requestSubmit();
+            });
+            if (config.unlockRequired === 'true' || new URLSearchParams(location.search).has('unlock')) dialog.showModal();
+            document.getElementById('unlockForm').addEventListener('submit', async (event) => {
+                event.preventDefault();
+                const button = document.getElementById('unlockSubmit');
+                const error = document.getElementById('unlockError');
+                button.disabled = true; error.textContent = '';
+                try {
+                    const response = await fetch(config.unlockUrl, {
+                        method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':config.csrfToken},
+                        body:JSON.stringify({password:document.getElementById('password').value})
+                    });
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(data.error || data.message || 'Could not unlock collection.');
+                    location.href = config.unlockRedirect;
+                } catch (failure) { error.textContent = failure.message; }
+                finally { button.disabled = false; document.getElementById('password').value = ''; }
+            });
+        });
+    </script>
+</body>
+</html>

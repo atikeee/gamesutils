@@ -119,11 +119,12 @@ function openInlineEdit(el, onCommit) {
 
     el.classList.add('editing');
     el.textContent = '';
-    const input = document.createElement('input');
+    const input = document.createElement(field === 'title' ? 'textarea' : 'input');
     input.className = 'inline-edit-input';
+    if (field === 'title') input.rows = 1;
     if (document.body.classList.contains('mp3-page')) input.tabIndex = -1;
     input.value = current;
-    input.placeholder = field === 'category' ? 'category (empty = none)' : field === 'artist' ? 'artist' : 'playlist';
+    input.placeholder = field === 'category' ? 'category (empty = none)' : field === 'artist' ? 'artist' : field === 'title' ? 'title' : 'playlist';
     input.autocomplete = 'off';
     const list = document.createElement('div');
     list.className = 'inline-suggest';
@@ -179,14 +180,20 @@ function openInlineEdit(el, onCommit) {
         e.preventDefault();   // keep focus so blur doesn't save the half-typed text first
         finish(true, item.dataset.v);
     });
-    input.addEventListener('input', renderOptions);
+    const resizeTitle = () => {
+        if (field !== 'title') return;
+        input.style.height = 'auto';
+        input.style.height = `${input.scrollHeight}px`;
+    };
+    input.addEventListener('input', () => { resizeTitle(); renderOptions(); });
     input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+        if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finish(true); }
         else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
     });
     input.addEventListener('blur', () => finish(true));
 
     renderOptions();
+    resizeTitle();
     input.focus();
     input.select();
 }

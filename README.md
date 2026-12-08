@@ -1,5 +1,73 @@
 # utils
 
+## E-Book Reader
+
+The catalog is `/library`; opening `/reader/<book_id>` resumes the shared saved
+marker, or use `?page=2` for a specific page. Install the requirements to enable
+PDF, EPUB, Markdown, and UTF-8 text extraction. `beautifulsoup4` is already listed;
+the reader adds `PyMuPDF`, `EbookLib`, and `Markdown`.
+
+Use **Add Book** in `/library` to upload EPUB, TXT, or PDF books and set category,
+subcategory, and tags. Uploads default to `instance/reader_uploads`. Set
+`DEFAULT_UPLOAD_DIRECTORY` in `routes/routes_reader.py` to an absolute path such as
+`Path(r'D:\Books\reader_uploads')` to store new uploads outside the app, or override
+it with the `READER_UPLOAD_DIR` environment variable. Existing books keep their
+stored absolute source paths. Uploads are not served as public files and are
+limited to 64 MiB. Protected uploads require an unlocked
+collection. Uploads are available to visitors who can access the library; protect
+`/library` using the existing passphrase manager to restrict who can add books.
+The browser sends a CSRF-protected multipart POST to `/library/books`.
+
+Alternatively, register sources using the Flask CLI:
+
+```console
+python -m flask --app app reader sync data/books --category Fiction --subcategory Classics --tag "unread, favorite"
+python -m flask --app app reader sync "C:\Books\Example.epub" --category Restricted
+python -m flask --app app reader sync https://github.com/OWNER/REPO/blob/main/books/example.md --category Reference
+```
+
+Directories are scanned recursively. GitHub file URLs and raw GitHub URLs are
+supported; private repositories require local copies. Relative paths are resolved
+from the project root. Sync updates metadata without resetting markers. Titles
+come from filenames without extensions. Use `--protected` for other private
+categories; `p`, `Private`, and `Restricted` are always protected (case-insensitive).
+The library requires a selected category, defaults to `book`, and always offers
+`book` and `p` even when empty. Existing `Books` entries normalize to `book` on startup.
+
+All books in `p` use the same numeric PIN as `/mm/x`, configured as `x_pin` in
+`data/mm/mm_config.json`. The library reuses the existing media PIN verifier and
+signed session, so unlocking either `/mm/x` or the library unlocks the whole
+protected collection. Sessions expire after 24 hours; changing the media PIN
+invalidates existing grants. `READER_SECRET_PASSWORD` and the old development
+reader password are no longer used. Reader unlock attempts are limited to ten per
+IP per fifteen minutes; write requests require the session CSRF token.
+
+For production, set `APP_DEBUG=0` and a strong random `SECRET_KEY`. Existing global
+passphrase destination locks still apply independently: protecting `/library`
+in the passphrase manager restricts access to the whole catalog, while `p` still
+requires the media PIN. Destination passphrase grants alone do not unlock `p`.
+
+SQLite metadata and extracted page caches live in `data/reader.db`;
+remote source caches live in `instance/reader_sources`. Keep the database and
+source directories private and back them up securely; extracted private text is
+not encrypted at rest. Override
+`READER_DATABASE` and `READER_WORDS_PER_PAGE` (default 450) via environment.
+The app config `READER_MAX_SOURCE_BYTES` defaults to 64 MiB. Remote sources refresh
+after five minutes. Only GitHub HTTPS downloads are allowed, without redirects.
+
+Pages end at paragraph boundaries, so a single long paragraph may exceed the word
+target. Font changes reflow the current virtual page without changing its number.
+PDF extraction discards original layouts and does not perform OCR. Source changes
+rebuild pages on next access; out-of-range markers are clamped when opening a book.
+Markers are shared across browsers, not per-user. Extracted text is escaped and
+styles, scripts, links, and images are discarded. Fonts and icons use public CDNs;
+reading still works if they are unavailable, with text-labelled controls.
+
+Manual checks: register each format, filter and paginate the catalog, open a book
+on desktop/mobile, resize text, switch themes and reload, navigate with arrows,
+save a marker and resume it. In a fresh browser verify protected titles are hidden,
+direct reader access is blocked, and marker writes are denied until unlock.
+
 ## Deployment
 
 The release-branch deployment webhook and GitHub Actions setup are documented in

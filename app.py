@@ -24,6 +24,8 @@ from routes.routes_mm_download import configure_routes_mm_download
 from routes.routes_deploy import configure_routes_deploy
 from routes.routes_weather import configure_routes_weather
 from routes.routes_remotecontrol import remote_bp
+from routes.routes_reader import configure_reader
+
 import os
 import random
 
@@ -60,6 +62,8 @@ configure_routes_mm_download(app)
 configure_routes_deploy(app)
 configure_routes_weather(app)
 app.register_blueprint(remote_bp)
+configure_reader(app)
+
 if __name__ == '__main__':
     #app.run(debug=True, host='0.0.0.0')
     socketio.run(app, debug=os.environ.get('APP_DEBUG', '1') == '1', host='0.0.0.0',

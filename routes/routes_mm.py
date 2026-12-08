@@ -18,6 +18,7 @@ from google_auth_oauthlib.flow import Flow
 from google.oauth2.credentials import Credentials
 from flask import Blueprint, url_for, render_template, request, redirect, jsonify, current_app, send_file, Response, session
 from itsdangerous import URLSafeTimedSerializer, BadSignature
+from dashboard import dashboard_tile
 from routes.media_manager import normalize_chapter_timestamps, normalize_media_label, normalize_media_tags
 from routes.mm_config import load_mm_config, mm_db_path, mm_path, save_tv_ip
 from routes.media_manager import download_folder, download_status, start_download
@@ -712,8 +713,9 @@ def _next_queue_media_id(database, media_id, queue):
     return ids[(ids.index(media_id) + 1) % len(ids)] if media_id in ids else ids[0]
 
 
-@routes_mm.route('/mm')
 @routes_mm.route('/mm/')
+@routes_mm.route('/mm')
+@dashboard_tile(section='media', title='My Media', description='Browse and play your media library.', icon='music', order=10)
 def mm_dashboard():
     return render_template('mm/dashboard.html')
 

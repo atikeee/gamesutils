@@ -23,6 +23,7 @@ let boardTiles = [];
 let boardEditingAllowed = document.body.dataset.boardEditable === 'true';
 let gameRobberMoveSelected = false;
 let gameRobberMoveSaving = false;
+let setupUndoPending = false;
 let mapZoomLevel = 1;
 // game (TV) page zooms the board in place around its centre by this factor
 const GAME_MAP_ZOOM = 1.2;
@@ -517,11 +518,47 @@ function updateBoardEditingUI() {
         button.disabled = editsBoard && !boardEditingAllowed;
         if (editsBoard && !boardEditingAllowed) button.title = 'Reset the game to edit the board';
         else if (button.dataset.label) button.title = button.dataset.label;
+        if (button.dataset.tool === 'undo' && !boardEditingAllowed) {
+            const action = getSetupUndoAction();
+            button.disabled = !action || setupUndoPending;
+            button.title = action ? `Undo setup ${action.field === 'roads' ? 'road' : 'settlement'}` : 'Undo unavailable';
+        }
+        if (button.dataset.tool === 'undo') button.setAttribute('aria-label', button.title);
     });
     const swapButton = document.querySelector('#boardTools [data-tool="swap"]');
     if (swapButton) {
         swapButton.classList.toggle('selected', selectedTool === 'swap');
         swapButton.setAttribute('aria-pressed', String(selectedTool === 'swap'));
+    }
+}
+
+function getSetupUndoAction() {
+    if (!allPlayersData._started || (allPlayersData._phase !== 'START_PHASE'
+        && (allPlayersData._phase !== 'MAIN_PHASE' || allPlayersData._lastRoll || allPlayersData._rolled))) return null;
+    return allPlayersData._setupUndoStack?.at(-1) || null;
+}
+
+async function undoSetupLastAction() {
+    const action = getSetupUndoAction();
+    if (!action || setupUndoPending) return;
+    setupUndoPending = true;
+    updateBoardEditingUI();
+    try {
+        const response = await fetch('/catan/setup_undo', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || 'Could not undo setup placement.');
+        await refreshCatanState();
+        showMessage('Setup placement undone.');
+    } catch (error) {
+        showMessage(error.message, 'error');
+        await refreshCatanState();
+    } finally {
+        setupUndoPending = false;
+        updateBoardEditingUI();
     }
 }
 
@@ -571,7 +608,7 @@ function savePlayerStateToHistory() {
 function updateUndoButton() {
     const button = document.querySelector('.player-map-shell [data-tool="undo-player"]');
     if (!button) return;
-    const undoCount = Array.isArray(allPlayersData._undoStack) ? allPlayersData._undoStack.length : 0;
+    const undoCount = allPlayersData._phase === 'START_PHASE' ? 0 : Array.isArray(allPlayersData._undoStack) ? allPlayersData._undoStack.length : 0;
     button.disabled = undoCount === 0;
     button.title = undoCount > 0 ? `Undo last action (${undoCount} available)` : 'Undo unavailable';
     button.setAttribute('aria-disabled', String(undoCount === 0));
@@ -963,8 +1000,10 @@ async function loadAllPlayerStatesFromBackend() {
                 renderLastPlayedDevCard((loadedStates._activityLog || []).slice().reverse().find(entry => entry.action === 'played' && entry.cardType));
             }
             allPlayersData._undoStack = Array.isArray(loadedStates._undoStack) ? loadedStates._undoStack.slice(-3) : [];
+            allPlayersData._setupUndoStack = Array.isArray(loadedStates._setupUndoStack) ? loadedStates._setupUndoStack : [];
             allPlayersData._turnOrder = Array.isArray(loadedStates._turnOrder) ? loadedStates._turnOrder : [];
             allPlayersData._currentTurnPlayerId = loadedStates._currentTurnPlayerId || allPlayersData._turnOrder[0] || null;
+            updateBoardEditingUI();
             if (isPlayerPage && allPlayersData._currentTurnPlayerId !== PLAYER_ID) clearSelectedPlayerTool();
             else if (isPlayerPage && allPlayersData._robberPending) selectedPlayerTool = 'robber';
             const isMyTurn = isPlayerPage && allPlayersData._started && allPlayersData._currentTurnPlayerId === PLAYER_ID;
@@ -1652,7 +1691,8 @@ if (isGamePage) {
             gameRobberMoveSelected = false;
             showMessage(selectedTool === 'swap' ? 'Swap mode: select two tiles or two numbers.' : 'Swap mode off.');
         } else if (tool === 'undo') {
-            undoBuilderLastAction();
+            if (boardEditingAllowed) undoBuilderLastAction();
+            else await undoSetupLastAction();
         } else if (tool === 'shuffle-cells') {
             shuffleCells();
         } else if (tool === 'shuffle-numbers') {

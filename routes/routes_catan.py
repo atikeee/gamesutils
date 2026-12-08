@@ -438,6 +438,7 @@ def configure_routes_catan(app,socketio):
         state['_setupIndex'] = 0
         state['_phase'] = 'START_PHASE'
         state['_started'] = True
+        state['_setupUndoStack'] = []
         if not save_play_state_to_json(json.dumps(state)):
             return jsonify({'status': 'error', 'message': 'Could not start the game.'}), 500
         save_catan_player_registry(registry)
@@ -718,6 +719,7 @@ def configure_routes_catan(app,socketio):
         return jsonify({'status': 'success', 'cardType': card, 'remaining': len(state['_devDeck'])})
 
     @app.route('/catan/save_play_state', methods=['POST'])
+    @catan_registry_locked
     def save_play_state():
         """API endpoint to save a specific player's state."""
         try:
@@ -757,8 +759,11 @@ def configure_routes_catan(app,socketio):
                     before = previous.get(actor, {})
                     new_houses = len(player.get('structures', [])) - len(before.get('structures', []))
                     new_roads = len(player.get('roads', [])) - len(before.get('roads', []))
-                    if new_houses < 0 or new_roads < 0 or new_houses > 1 or new_roads > 1:
+                    if new_houses < 0 or new_roads < 0 or new_houses + new_roads > 1:
                         return jsonify({'status': 'error', 'message': 'Place one free settlement and road during setup.'}), 409
+                    for field in ('structures', 'roads'):
+                        if player.get(field, [])[:len(before.get(field, []))] != before.get(field, []):
+                            return jsonify({'status': 'error', 'message': 'Existing setup pieces cannot be changed.'}), 409
                 elif previous.get('_phase') == 'MAIN_PHASE':
                     player = play_state.get(actor, {})
                     previous_player = previous.get(actor, {})
@@ -790,6 +795,15 @@ def configure_routes_catan(app,socketio):
                     if field in previous:
                         play_state[field] = previous[field]
                 play_state['_activityLog'] = previous.get('_activityLog', [])
+                play_state['_setupUndoStack'] = previous.get('_setupUndoStack', []).copy()
+                if previous.get('_phase') == 'START_PHASE':
+                    play_state['_undoStack'] = []
+                    if new_houses or new_roads:
+                        field = 'structures' if new_houses else 'roads'
+                        play_state['_setupUndoStack'].append({
+                            'player': actor, 'field': field, 'piece': play_state[actor][field][-1],
+                            'index': previous.get('_setupIndex', 0),
+                        })
                 play_state['_devDeckInitialized'] = previous.get('_devDeckInitialized', False) or play_state.get('_devDeckInitialized', False)
                 play_state['_pendingDiscards'] = pending
                 if actor in authorized_ids:
@@ -807,6 +821,32 @@ def configure_routes_catan(app,socketio):
             return jsonify({"status": "error", "message": "No player state provided."}), 400
         except Exception as e:
             return jsonify({"status": "error", "message": str(e)}), 500
+
+    @app.route('/catan/setup_undo', methods=['POST'])
+    @catan_registry_locked
+    def undo_catan_setup():
+        state = json.loads(load_play_state_from_json() or '{}')
+        stack = state.get('_setupUndoStack', [])
+        requested = request.get_json(silent=True) or {}
+        if (not state.get('_started') or not stack or stack[-1] != requested.get('action')
+                or (state.get('_phase') != 'START_PHASE'
+                    and (state.get('_phase') != 'MAIN_PHASE' or state.get('_lastRoll') or state.get('_rolled')))):
+            return jsonify({'status': 'error', 'message': 'Setup undo is no longer available. Refresh the game.'}), 409
+        action = stack[-1]
+        pieces = state.get(action['player'], {}).get(action['field'], [])
+        if not pieces or pieces[-1] != action['piece']:
+            return jsonify({'status': 'error', 'message': 'The latest setup piece has changed.'}), 409
+        pieces.pop()
+        stack.pop()
+        state['_phase'] = 'START_PHASE'
+        state['_setupIndex'] = action['index']
+        state['_currentTurnPlayerId'] = action['player']
+        state['_undoStack'] = []
+        update_catan_scores(state)
+        if not save_play_state_to_json(json.dumps(state)):
+            return jsonify({'status': 'error', 'message': 'Could not undo setup placement.'}), 500
+        socketio.emit('catan_update')
+        return jsonify({'status': 'success'})
 
     @app.route('/catan/load_play_state', methods=['GET'])
     def load_play_state():
@@ -992,6 +1032,7 @@ def configure_routes_catan(app,socketio):
     #    socketio.emit(catan_gen_update_broadcast,{'pid':pid,'dat':dat})
         
     @socketio.on('roll_dice')
+    @catan_registry_locked
     def handle_roll_dice(data=None):
         try:
             registry = load_catan_player_registry()
@@ -1022,7 +1063,7 @@ def configure_routes_catan(app,socketio):
             return
         state['_undoStack'] = []
         state['_rolled'] = True
-        dice = [3, 4] if DEBUG_FORCE_ROLL_SEVEN else roll_number_dice(state, alg= 4 )
+        dice = [3, 4] if DEBUG_FORCE_ROLL_SEVEN else roll_number_dice(state, alg= 3 )
         state['_lastRoll'] = {'dice': dice, 'player': current_player_id}
         if sum(dice) == 7:
             state['_pendingDiscards'] = {player_id: len(state[player_id].get('hand', [])) // 2
