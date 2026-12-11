@@ -152,6 +152,13 @@ def _write_dice_pool_atomic(pool):
         json.dump(pool, f)
     os.replace(temp_path, DICE_JSON_PATH)
 
+def reset_dice_history():
+    with DICE_JSON_LOCK:
+        _write_dice_pool_atomic({
+            "total_rolls": 36,
+            "counts": {str(value): 6 - abs(7 - value) for value in range(2, 13)},
+            "last_sum": 7,
+        })
 
 def generate_dice_distribution4(n=3):
     """

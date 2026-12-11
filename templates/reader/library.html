@@ -7,8 +7,9 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Literata:wght@400;500;600&display=swap" rel="stylesheet">
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <style>
-        :root { --ink:#202824; --muted:#606b65; --paper:#f5f7f5; --accent:#27654e; --line:#d6ded8; }
+        :root { --ink:#dedbd2; --muted:#a6ada6; --paper:#121212; --surface:#1b1e1b; --accent:#99cbaa; --line:#353a35; color-scheme:dark; }
         * { box-sizing:border-box; letter-spacing:0; }
+        [hidden] { display:none !important; }
         body { margin:0; color:var(--ink); background:var(--paper); font-family:'DM Sans',sans-serif; }
         a { color:inherit; }
         button,select { font:inherit; }
@@ -19,66 +20,68 @@
         h1 { font-family:'Literata',serif; font-size:32px; font-weight:500; margin:8px 0 0; }
         .home { color:var(--muted); font-size:13px; text-decoration:none; }
         .tools { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-        .button { display:inline-flex; align-items:center; justify-content:center; gap:8px; border:1px solid var(--line); background:white; color:var(--ink); padding:10px 14px; border-radius:4px; text-decoration:none; cursor:pointer; min-height:44px; }
-        .button.primary { background:var(--accent); color:white; border-color:var(--accent); }
+        .button { display:inline-flex; align-items:center; justify-content:center; gap:8px; border:1px solid var(--line); background:var(--surface); color:var(--ink); padding:10px 14px; border-radius:4px; text-decoration:none; cursor:pointer; min-height:44px; }
+        .button.primary { background:var(--accent); color:var(--paper); border-color:var(--accent); }
         svg { width:18px; height:18px; flex-shrink:0; }
         .filters { display:flex; gap:16px; flex-wrap:wrap; align-items:end; padding:24px 0; }
         label { display:grid; gap:6px; font-size:12px; color:var(--muted); }
-        select { min-width:170px; max-width:100%; height:42px; padding:0 32px 0 12px; border:1px solid var(--line); border-radius:4px; background:white; color:var(--ink); }
+        select { min-width:170px; max-width:100%; height:42px; padding:0 32px 0 12px; border:1px solid var(--line); border-radius:4px; background:var(--surface); color:var(--ink); }
+        .filters input { width:200px; max-width:100%; height:42px; margin:0; }
         .count { color:var(--muted); font-size:13px; margin:0 0 16px; }
         .grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:18px; }
-        .book { min-width:0; background:white; border:1px solid var(--line); border-radius:6px; overflow:hidden; text-decoration:none; transition:transform .16s,border-color .16s; }
+        .book { min-width:0; background:var(--surface); border:1px solid var(--line); border-radius:6px; overflow:hidden; text-decoration:none; transition:transform .16s,border-color .16s; }
         .book:hover { transform:translateY(-3px); border-color:var(--accent); }
-        .cover { aspect-ratio:1.7; display:flex; align-items:end; padding:18px; border-bottom:1px solid var(--line); background:repeating-linear-gradient(0deg,transparent,transparent 19px,#ffffff35 20px),#d6e6dc; color:#254e3c; }
-        .book:nth-child(4n+2) .cover { background-color:#e7dfe9; color:#604765; }
-        .book:nth-child(4n+3) .cover { background-color:#e3e8ee; color:#3c566c; }
-        .book:nth-child(4n+4) .cover { background-color:#f1dfd8; color:#805544; }
+        .cover { aspect-ratio:1.7; display:flex; align-items:end; padding:18px; border-bottom:1px solid var(--line); background:repeating-linear-gradient(0deg,transparent,transparent 19px,#ffffff08 20px),#263f34; color:#b9d9c6; }
+        .book:nth-child(4n+2) .cover { background-color:#37303f; color:#d4c5de; }
+        .book:nth-child(4n+3) .cover { background-color:#2b3742; color:#b9ccdd; }
+        .book:nth-child(4n+4) .cover { background-color:#49362f; color:#e0c4b5; }
         .cover svg { width:36px; height:36px; }
         .details { padding:18px; }
         .category { color:var(--muted); font-size:11px; text-transform:uppercase; overflow-wrap:anywhere; }
         h2 { font-family:'Literata',serif; font-weight:500; font-size:18px; line-height:1.4; margin:9px 0 12px; overflow-wrap:anywhere; }
         .meta { font-size:12px; color:var(--muted); overflow-wrap:anywhere; margin:6px 0; }
-        .resume { display:inline-block; color:var(--accent); background:#edf5ef; padding:5px 7px; font-size:11px; border-radius:3px; margin-top:12px; }
+        .resume { display:inline-block; color:var(--accent); background:#263f34; padding:5px 7px; font-size:11px; border-radius:3px; margin-top:12px; }
         .pagination { display:flex; justify-content:center; align-items:center; gap:18px; margin-top:30px; font-size:13px; }
         .disabled { opacity:.4; pointer-events:none; }
         .empty { padding:70px 0; text-align:center; color:var(--muted); border-top:1px solid var(--line); }
-        dialog { width:min(420px,calc(100% - 32px)); border:1px solid var(--line); border-radius:6px; padding:24px; color:var(--ink); }
+        dialog { width:min(420px,calc(100% - 32px)); max-height:calc(100dvh - 32px); overflow-y:auto; border:1px solid var(--line); border-radius:6px; padding:24px; color:var(--ink); background:var(--surface); }
         dialog::backdrop { background:#14241dcc; }
         .dialog-header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
         .dialog-header h2 { font-family:'DM Sans',sans-serif; font-size:20px; }
         .icon { padding:10px; width:44px; }
-        input { width:100%; padding:12px; border:1px solid var(--line); border-radius:4px; font:inherit; margin-top:8px; }
+        input,textarea { width:100%; padding:12px; border:1px solid var(--line); border-radius:4px; font:inherit; margin-top:8px; color:var(--ink); background:var(--surface); }
+        textarea { min-height:140px; resize:vertical; }
         #addBookForm { display:grid; gap:12px; }
-        #addBookForm input { margin-top:0; min-width:0; }
+        #addBookForm input,#addBookForm textarea { margin-top:0; min-width:0; }
         #addBookForm input[type="file"] { font-size:12px; }
         .checkbox { display:flex; align-items:center; gap:8px; }
         .checkbox input { width:18px; height:18px; flex-shrink:0; }
         #addBookForm .dialog-actions { margin-top:0; justify-content:flex-end; }
         .button:disabled { opacity:.5; cursor:default; }
         .dialog-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:20px; }
-        .error { font-size:13px; color:#a12f32; min-height:20px; }
+        .error { font-size:13px; color:#f3a0a0; min-height:20px; }
         @media(max-width:900px) { .grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
         @media(max-width:650px) { .shell { padding:20px 16px; } .grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; } .filters { gap:12px; } .filters label { flex:1 1 140px; min-width:0; } select { width:100%; min-width:0; } .details { padding:12px; } h2 { font-size:16px; } header { align-items:start; } .tools .button { padding:10px; } }
         @media(prefers-reduced-motion:reduce) { .book { transition:none; } }
     </style>
 </head>
-<body data-csrf-token="{{ csrf_token }}" data-add-book-url="{{ url_for('reader.add_book') }}" data-unlock-url="{{ url_for('reader.unlock_category') }}" data-unlock-required="{{ 'true' if needs_unlock else 'false' }}" data-unlock-redirect="{{ url_for('reader.library', category=(filters.category if needs_unlock else 'p')) }}">
+<body data-csrf-token="{{ csrf_token }}" data-add-book-url="{{ url_for('reader.add_book') }}" data-unlock-url="{{ url_for('reader.unlock_category') }}" data-lock-url="{{ url_for('reader.lock_category') }}" data-unlock-required="{{ 'true' if needs_unlock else 'false' }}" data-protected-unlocked="{{ 'true' if unlocked else 'false' }}" data-unlock-redirect="{{ url_for('reader.library', category='p') }}" data-lock-redirect="{{ url_for('reader.library', category='book') }}">
     <main class="shell">
         <header>
             <div><a class="home" href="/index">Game Hub</a><h1>Library</h1></div>
             <div class="tools">
                 <button class="button primary" id="addBookButton" type="button"><i data-lucide="plus" aria-hidden="true"></i>Add Book</button>
-                {% if unlocked %}<span class="meta">Protected collection unlocked</span>
-                {% else %}<button class="button" id="unlockButton" type="button"><i data-lucide="lock-keyhole" aria-hidden="true"></i>Protected</button>{% endif %}
+                <button class="button icon" id="protectedToggle" type="button" title="{{ 'Lock protected books' if unlocked else 'Unlock protected books' }}" aria-label="{{ 'Lock protected books' if unlocked else 'Unlock protected books' }}"><i data-lucide="{{ 'lock-open' if unlocked else 'lock-keyhole' }}" aria-hidden="true"></i></button>
             </div>
         </header>
-        <form class="filters" method="get">
-            <label>Category<select name="category" id="category" required>{% for item in categories %}<option value="{{ item }}" {% if filters.category == item %}selected{% endif %}>{{ item }}{{ ' (protected)' if item == 'p' else '' }}</option>{% endfor %}</select></label>
+        <form class="filters" id="filtersForm" method="get">
+            <label>Category<select name="category" id="category" required>{% for item in categories %}<option value="{{ item }}" {% if filters.category == item %}selected{% endif %}>{{ item }}</option>{% endfor %}</select></label>
             <label>Subcategory<select name="subcategory"><option value="">All subcategories</option>{% for item in subcategories %}<option value="{{ item }}" {% if filters.subcategory == item %}selected{% endif %}>{{ item }}</option>{% endfor %}</select></label>
-            <label>Tag<select name="tag"><option value="">All tags</option>{% for item in tags %}<option value="{{ item }}" {% if filters.tag == item %}selected{% endif %}>{{ item }}</option>{% endfor %}</select></label>
-            <button class="button" type="submit" title="Apply filters" aria-label="Apply filters"><i data-lucide="filter" aria-hidden="true"></i>Filter</button>
-            {% if filters.category != 'book' or filters.subcategory or filters.tag %}<a class="home" href="{{ url_for('reader.library') }}">Clear</a>{% endif %}
+            <label>Tag<input type="search" name="tag" id="tagFilter" value="{{ filters.tag }}" autocomplete="off" maxlength="200"></label>
+            <a class="home" href="{{ url_for('reader.library') }}">Clear</a>
         </form>
+        <p id="filterError" class="error" role="alert" hidden></p>
+        <section id="libraryResults" aria-live="polite">
         <p class="count">{{ total }} book{{ '' if total == 1 else 's' }}</p>
         <section class="grid" aria-label="Books">
             {% for book in books %}
@@ -98,19 +101,23 @@
             <span>Page {{ page }} of {{ page_count }}</span>
             <a class="button {% if page == page_count %}disabled{% endif %}" aria-label="Next page" {% if page == page_count %}aria-disabled="true" tabindex="-1"{% endif %} href="{{ url_for('reader.library', page=page+1, **filters) }}"><i data-lucide="chevron-right" aria-hidden="true"></i></a>
         </nav>
+        </section>
     </main>
     <dialog id="addBookDialog" aria-labelledby="addBookTitle">
         <form id="addBookForm" enctype="multipart/form-data">
             <div class="dialog-header"><h2 id="addBookTitle">Add Book</h2><button class="button icon" type="button" id="closeAddBook" title="Close" aria-label="Close"><i data-lucide="x" aria-hidden="true"></i></button></div>
-            <label>Book<input type="file" name="file" accept=".epub,.txt,.pdf" required></label>
+            <label class="checkbox"><input type="checkbox" name="mode" value="upload" id="uploadMode">Upload file</label>
+            <label id="serverPathField">Server file paths (one per line)<textarea name="server_path" id="serverPath" rows="6" maxlength="65536" spellcheck="false" required></textarea></label>
+            <label id="uploadFileField" hidden>Book<input type="file" name="file" id="bookFile" accept=".epub,.txt,.pdf" disabled></label>
             <label>Category<input name="category" list="bookCategories" value="{{ filters.category }}" maxlength="100" required></label>
             <datalist id="bookCategories">{% for item in categories %}<option value="{{ item }}"></option>{% endfor %}</datalist>
             <label>Subcategory<input name="subcategory" list="bookSubcategories" maxlength="100"></label>
             <datalist id="bookSubcategories">{% for item in subcategories %}<option value="{{ item }}"></option>{% endfor %}</datalist>
-            <label>Tags<input name="tag" maxlength="500"></label>
-            {% if unlocked %}<label class="checkbox"><input type="checkbox" name="protected" value="1">Protected</label>{% endif %}
+            <label>Tags (comma-separated)<input name="tag" maxlength="500"></label>
+            <label class="checkbox"><input type="checkbox" name="protected" value="1" {% if not unlocked %}disabled{% endif %}>Protect this book</label>
+            {% if not unlocked %}<p class="meta">Unlock protected books with the lock icon to enable protection.</p>{% endif %}
             <p id="addBookError" class="error" role="alert"></p>
-            <div class="dialog-actions"><button class="button primary" type="submit" id="addBookSubmit"><i data-lucide="upload" aria-hidden="true"></i><span>Add Book</span></button></div>
+            <div class="dialog-actions"><button class="button primary" type="submit" id="addBookSubmit"><i data-lucide="plus" aria-hidden="true"></i><span>Add Book</span></button></div>
         </form>
     </dialog>
     <dialog id="unlockDialog" aria-labelledby="unlockTitle">
@@ -126,6 +133,18 @@
             if (window.lucide) lucide.createIcons();
             const config = document.body.dataset;
             const addDialog = document.getElementById('addBookDialog');
+            const uploadMode = document.getElementById('uploadMode');
+            const updateAddMode = () => {
+                const upload = uploadMode.checked;
+                const file = document.getElementById('bookFile');
+                const path = document.getElementById('serverPath');
+                document.getElementById('uploadFileField').hidden = !upload;
+                document.getElementById('serverPathField').hidden = upload;
+                file.disabled = !upload; file.required = upload;
+                path.disabled = upload; path.required = !upload;
+            };
+            uploadMode.addEventListener('change', updateAddMode);
+            updateAddMode();
             document.getElementById('addBookButton').addEventListener('click', () => {
                 document.getElementById('addBookError').textContent = '';
                 addDialog.showModal();
@@ -147,11 +166,66 @@
                 finally { button.disabled = false; button.querySelector('span').textContent = 'Add Book'; }
             });
             const dialog = document.getElementById('unlockDialog');
-            document.getElementById('unlockButton')?.addEventListener('click', () => dialog.showModal());
+            document.getElementById('protectedToggle').addEventListener('click', async () => {
+                if (config.protectedUnlocked !== 'true') { dialog.showModal(); return; }
+                const button = document.getElementById('protectedToggle');
+                button.disabled = true;
+                try {
+                    const response = await fetch(config.lockUrl, {
+                        method:'POST', headers:{'X-CSRF-Token':config.csrfToken}
+                    });
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(data.error || 'Could not lock protected books.');
+                    location.href = config.lockRedirect;
+                } catch (failure) {
+                    const error = document.getElementById('filterError');
+                    error.textContent = failure.message; error.hidden = false;
+                    button.disabled = false;
+                }
+            });
             document.getElementById('closeDialog').addEventListener('click', () => dialog.close());
-            document.getElementById('category').addEventListener('change', (event) => {
-                event.target.form.elements.subcategory.value = '';
-                event.target.form.requestSubmit();
+            const filters = document.getElementById('filtersForm');
+            let filterTimer;
+            let filterRequest;
+            const applyFilters = async () => {
+                clearTimeout(filterTimer);
+                filterRequest?.abort();
+                const controller = new AbortController();
+                filterRequest = controller;
+                const results = document.getElementById('libraryResults');
+                const error = document.getElementById('filterError');
+                const target = new URL(filters.action);
+                target.search = new URLSearchParams(new FormData(filters)).toString();
+                results.setAttribute('aria-busy', 'true'); error.hidden = true;
+                try {
+                    const response = await fetch(target, {signal:controller.signal});
+                    if (!response.ok) throw new Error('Could not filter books. Please try again.');
+                    const documentResult = new DOMParser().parseFromString(await response.text(), 'text/html');
+                    const nextResults = documentResult.getElementById('libraryResults');
+                    if (!nextResults) throw new Error('This session expired. Reload the page.');
+                    if (controller.signal.aborted) return;
+                    results.replaceChildren(...nextResults.childNodes);
+                    const subcategory = documentResult.querySelector('#filtersForm select[name="subcategory"]');
+                    filters.elements.subcategory.replaceChildren(...subcategory.childNodes);
+                    config.unlockRequired = documentResult.body.dataset.unlockRequired;
+                    config.unlockRedirect = documentResult.body.dataset.unlockRedirect;
+                    document.getElementById('addBookForm').elements.category.value = filters.elements.category.value;
+                    history.replaceState(null, '', target);
+                    if (window.lucide) lucide.createIcons();
+                    if (config.unlockRequired === 'true' && !dialog.open) dialog.showModal();
+                } catch (failure) {
+                    if (failure.name !== 'AbortError') { error.textContent = failure.message; error.hidden = false; }
+                } finally { if (filterRequest === controller) results.removeAttribute('aria-busy'); }
+            };
+            filters.addEventListener('submit', event => { event.preventDefault(); void applyFilters(); });
+            filters.querySelectorAll('select').forEach(select => select.addEventListener('change', () => {
+                if (select.name === 'category') filters.elements.subcategory.value = '';
+                void applyFilters();
+            }));
+            document.getElementById('tagFilter').addEventListener('input', () => {
+                filterRequest?.abort();
+                clearTimeout(filterTimer);
+                filterTimer = setTimeout(applyFilters, 300);
             });
             if (config.unlockRequired === 'true' || new URLSearchParams(location.search).has('unlock')) dialog.showModal();
             document.getElementById('unlockForm').addEventListener('submit', async (event) => {

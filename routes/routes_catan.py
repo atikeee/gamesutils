@@ -1,7 +1,7 @@
 from dashboard import PROJECT_ROOT, dashboard_tile
 from flask import abort, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 from collections import Counter
-from routes.catan_dice import roll_number_dice
+from routes.catan_dice import reset_dice_history, roll_number_dice
 from functools import wraps
 import hashlib
 import hmac
@@ -924,6 +924,11 @@ def configure_routes_catan(app,socketio):
             return jsonify({"status": "error", "message": "Failed to reset game state."}), 500
 
         try:
+            reset_dice_history()
+        except OSError as e:
+            return jsonify({"status": "error", "message": f"Game reset, but dice history could not be initialized: {e}"}), 500
+
+        try:
             save_catan_player_registry({"players": [], "max_players": player_count})
             session.pop('catan_player_access', None)
         except OSError as e:
@@ -1063,7 +1068,7 @@ def configure_routes_catan(app,socketio):
             return
         state['_undoStack'] = []
         state['_rolled'] = True
-        dice = [3, 4] if DEBUG_FORCE_ROLL_SEVEN else roll_number_dice(state, alg= 3 )
+        dice = [3, 4] if DEBUG_FORCE_ROLL_SEVEN else roll_number_dice(state, alg= 4)
         state['_lastRoll'] = {'dice': dice, 'player': current_player_id}
         if sum(dice) == 7:
             state['_pendingDiscards'] = {player_id: len(state[player_id].get('hand', [])) // 2

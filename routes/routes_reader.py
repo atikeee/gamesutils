@@ -9,6 +9,7 @@ from urllib.parse import unquote, urlsplit
 
 import click
 from flask import Blueprint, abort, current_app, g, jsonify, redirect, render_template, request, send_file, session, url_for
+from werkzeug.utils import secure_filename
 
 from dashboard import dashboard_tile
 from .reader_parser import SUPPORTED_EXTENSIONS, extract_blocks, paginate
@@ -17,7 +18,8 @@ from .routes_passphrase import database
 
 reader_bp = Blueprint('reader', __name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_UPLOAD_DIRECTORY = PROJECT_ROOT / 'instance' / 'reader_uploads'
+DEFAULT_UPLOAD_DIRECTORY = Path('/Media/books')
+LEGACY_UPLOAD_DIRECTORY = PROJECT_ROOT / 'instance' / 'reader_uploads'
 PROTECTED_CATEGORIES = {'p', 'private', 'restricted'}
 
 
@@ -59,6 +61,17 @@ def normalize_category(value):
     if value.lower() in {'book', 'books'}:
         return 'book'
     return 'p' if value.lower() == 'p' else value
+
+
+def server_book_roots():
+    configured = current_app.config.get('READER_SERVER_BOOK_DIRS', [])
+    if isinstance(configured, (str, os.PathLike)):
+        configured = str(configured).split(os.pathsep)
+    roots = set()
+    for entry in configured:
+        if str(entry).strip():
+            roots.add(Path(entry).expanduser().resolve())
+    return roots
 
 
 def get_db():
@@ -111,6 +124,10 @@ def register_book(connection, source, category, subcategory='', tag='', protecte
 
 
 def is_unlocked(book_id=None):
+    expires = session.get('reader_p_unlocked_until', 0)
+    if not isinstance(expires, (int, float)) or expires <= time.time():
+        session.pop('reader_p_unlocked_until', None)
+        return False
     from .routes_mm import _x_access_valid
 
     return _x_access_valid()
@@ -215,13 +232,17 @@ def library():
     connection = get_db()
     metadata = connection.execute('SELECT category, subcategory, tag FROM books' + visibility).fetchall()
     filters = {key: request.args.get(key, '').strip() for key in ('category', 'subcategory', 'tag')}
-    filters['category'] = normalize_category(filters['category']) or 'book'
+    requested_category = normalize_category(filters['category'])
+    needs_unlock = not unlocked and (
+        requested_category.lower() in PROTECTED_CATEGORIES or request.args.get('unlock') == '1'
+    )
+    filters['category'] = 'book' if not unlocked and requested_category.lower() in PROTECTED_CATEGORIES else (requested_category or 'book')
     for key in ('category', 'subcategory'):
         if filters[key]:
             conditions.append(f'{key}=?')
             values.append(filters[key])
     if filters['tag']:
-        conditions.append("instr(',' || replace(coalesce(tag, ''), ', ', ',') || ',', ',' || ? || ',') > 0")
+        conditions.append("instr(lower(coalesce(tag, '')), lower(?)) > 0")
         values.append(filters['tag'])
     where = ' WHERE ' + ' AND '.join(conditions) if conditions else ''
     total = connection.execute('SELECT count(*) FROM books' + where, values).fetchone()[0]
@@ -230,20 +251,80 @@ def library():
     books = connection.execute('SELECT id, title, category, subcategory, marker, tag FROM books' + where
                                + ' ORDER BY title COLLATE NOCASE, id LIMIT 12 OFFSET ?',
                                values + [(page - 1) * 12]).fetchall()
-    categories = ['book', 'p'] + sorted({row['category'] for row in metadata} - {'book', 'p'})
+    categories = ['book'] + (['p'] if unlocked else []) + sorted(
+        {row['category'] for row in metadata} - {'book', 'p'}
+    )
     subcategories = sorted({row['subcategory'] for row in metadata if row['subcategory']
                             and (not filters['category'] or row['category'] == filters['category'])})
     tags = sorted({tag.strip() for row in metadata for tag in (row['tag'] or '').split(',') if tag.strip()})
     return render_template('reader/library.html', books=books, filters=filters, categories=categories,
                            subcategories=subcategories, tags=tags, unlocked=unlocked, page=page,
                            page_count=page_count, total=total, csrf_token=csrf_token(), error=None,
-                           needs_unlock=not unlocked and filters['category'].lower() in PROTECTED_CATEGORIES)
+                           needs_unlock=needs_unlock)
 
 
 @reader_bp.post('/library/books')
 def add_book():
     limit = current_app.config['READER_MAX_SOURCE_BYTES']
     request.max_content_length = limit + 1024 * 1024
+    mode = request.form.get('mode', 'server')
+    if mode not in {'server', 'upload'}:
+        return jsonify(error='Choose server file or upload mode.'), 400
+    category = normalize_category(request.form.get('category', ''))
+    subcategory = request.form.get('subcategory', '').strip()
+    tag = request.form.get('tag', '').strip()
+    is_protected = request.form.get('protected') == '1' or category.lower() in PROTECTED_CATEGORIES
+    if not category or len(category) > 100 or len(subcategory) > 100 or len(tag) > 500:
+        return jsonify(error='Enter a category and keep the book details within their limits.'), 400
+    if is_protected and not is_unlocked():
+        return jsonify(error='Unlock the protected collection before adding a protected book.'), 403
+    if mode == 'server':
+        paths = request.form.get('server_path', '')
+        entries = [(number, line.strip()) for number, line in enumerate(paths.splitlines(), 1) if line.strip()]
+        if not entries:
+            return jsonify(error='Enter server file paths, one per line.'), 400
+        if len(paths) > 65536 or len(entries) > 100:
+            return jsonify(error='Add at most 100 server files at a time.'), 400
+        sources = []
+        try:
+            roots = server_book_roots()
+        except (OSError, ValueError):
+            return jsonify(error='The server book directory is unavailable. Nothing was added.'), 400
+        if not roots:
+            return jsonify(error='No server book directories are configured. Nothing was added.'), 400
+        for number, entry in entries:
+            try:
+                path = Path(entry).expanduser()
+                if not path.is_absolute():
+                    path = roots[0] / path
+                path = path.resolve(strict=True)
+                if not any(path.is_relative_to(root) for root in roots):
+                    return jsonify(error=f'Line {number}: choose a file inside one of the configured server book directories. Nothing was added.'), 400
+                source, title = canonical_source(str(path))
+                if len(title) > 200:
+                    return jsonify(error=f'Line {number}: the book title is too long. Nothing was added.'), 400
+                if not 0 < path.stat().st_size <= limit:
+                    return jsonify(error=f'Line {number}: the server book is empty or exceeds the size limit. Nothing was added.'), 400
+            except (OSError, ValueError):
+                return jsonify(error=f'Line {number}: server book not found or unsupported. Nothing was added.'), 400
+            if source not in sources:
+                sources.append(source)
+        connection = get_db()
+        for source in sources:
+            existing = connection.execute('SELECT * FROM books WHERE file_path=?', (source,)).fetchone()
+            if existing and protected(existing) and not is_unlocked():
+                return jsonify(error='Unlock the protected collection before updating these books. Nothing was added.'), 403
+        book_ids = []
+        try:
+            with connection:
+                for source in sources:
+                    register_book(connection, source, category, subcategory, tag, is_protected)
+                    book_ids.append(connection.execute('SELECT id FROM books WHERE file_path=?', (source,)).fetchone()['id'])
+        except (sqlite3.Error, OSError, ValueError):
+            current_app.logger.exception('Reader server books could not be registered')
+            return jsonify(error='The books could not be added. Nothing was added. Please try again.'), 500
+        return jsonify(id=book_ids[0], ids=book_ids, count=len(book_ids),
+                       library_url=url_for('reader.library', category=category)), 201
     upload = request.files.get('file')
     if upload is None or not upload.filename:
         return jsonify(error='Choose a book to upload.'), 400
@@ -252,19 +333,16 @@ def add_book():
     title = Path(filename).stem.strip()
     if extension not in {'.epub', '.txt', '.pdf'} or not title:
         return jsonify(error='Choose an EPUB, TXT, or PDF book.'), 400
-    category = normalize_category(request.form.get('category', ''))
-    subcategory = request.form.get('subcategory', '').strip()
-    tag = request.form.get('tag', '').strip()
-    is_protected = request.form.get('protected') == '1' or category.lower() in PROTECTED_CATEGORIES
-    if not category or len(category) > 100 or len(subcategory) > 100 or len(tag) > 500 or len(title) > 200:
-        return jsonify(error='Enter a category and keep the book details within their limits.'), 400
-    if is_protected and not is_unlocked():
-        return jsonify(error='Unlock the protected collection before adding a protected book.'), 403
-    folder = Path(current_app.config['READER_UPLOAD_DIR']) / secrets.token_hex(16)
-    path = folder / ('source' + extension)
+    if len(title) > 200:
+        return jsonify(error='The book title is too long.'), 400
+    category_directory = secure_filename(category)[:80] or 'books'
+    subcategory_directory = secure_filename(subcategory)[:80] or 'uncategorized'
+    folder = Path(current_app.config['READER_UPLOAD_DIR']) / category_directory / subcategory_directory
+    stored_name = f'{secure_filename(title)[:120] or "book"}-{secrets.token_hex(8)}{extension}'
+    path = folder / stored_name
     saved = False
     try:
-        folder.mkdir(parents=True, mode=0o700)
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         size = 0
         with path.open('xb') as output:
             while chunk := upload.stream.read(65536):
@@ -285,9 +363,8 @@ def add_book():
         current_app.logger.exception('Reader upload could not be saved')
         return jsonify(error='The book could not be saved. Please try again.'), 500
     finally:
-        if not saved and folder.exists():
+        if not saved and path.exists():
             path.unlink(missing_ok=True)
-            folder.rmdir()
 
 
 @reader_bp.errorhandler(413)
@@ -299,7 +376,7 @@ def upload_too_large(error):
 def reader(book_id):
     book = get_book(book_id)
     if protected(book) and not is_unlocked(book_id):
-        return redirect(url_for('reader.library', unlock=1))
+        return redirect(url_for('reader.library', category='p', unlock=1))
     try:
         page_count = ensure_pages(book)
     except Exception:
@@ -311,14 +388,15 @@ def reader(book_id):
     content = get_db().execute('SELECT content FROM reader_pages WHERE book_id=? AND page=?',
                                (book_id, page)).fetchone()['content']
     return render_template('reader/reader.html', book=book, content=content, page=page,
-                           page_count=page_count, marker=marker, csrf_token=csrf_token(), error=None)
+                           page_count=page_count, marker=marker, csrf_token=csrf_token(), error=None,
+                           protected_unlocked=is_unlocked())
 
 
 @reader_bp.get('/reader/<int:book_id>/raw')
 def raw_book(book_id):
     book = get_book(book_id)
     if protected(book) and not is_unlocked(book_id):
-        return redirect(url_for('reader.library', unlock=1))
+        return redirect(url_for('reader.library', category='p', unlock=1))
     extension = Path(urlsplit(book['file_path']).path).suffix.lower()
     if extension not in {'.pdf', '.txt', '.md'}:
         abort(415, description='This original format cannot be displayed in the browser. No download was started.')
@@ -363,6 +441,27 @@ def save_marker(book_id):
     return jsonify(marker=marker)
 
 
+@reader_bp.post('/api/books/<int:book_id>/metadata')
+def update_book_metadata(book_id):
+    book = get_book(book_id)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error='Invalid book details.'), 400
+    tag = payload.get('tag')
+    requested_protection = payload.get('is_protected')
+    if not isinstance(tag, str) or len(tag) > 500 or type(requested_protection) is not bool:
+        return jsonify(error='Tags must be at most 500 characters and protection must be selected.'), 400
+    category_protected = book['category'].strip().lower() == 'p'
+    new_protection = category_protected or requested_protection
+    if (protected(book) or new_protection) and not is_unlocked(book_id):
+        return jsonify(error='Unlock protected books before changing their details or protection.'), 403
+    connection = get_db()
+    with connection:
+        connection.execute('UPDATE books SET tag=?, is_protected=? WHERE id=?',
+                           (tag.strip(), int(new_protection), book_id))
+    return jsonify(tag=tag.strip(), is_protected=bool(new_protection))
+
+
 @reader_bp.post('/api/unlock-category')
 def unlock_category():
     from .routes_mm import _unlock_x
@@ -387,7 +486,15 @@ def unlock_category():
                                'ON CONFLICT(bucket) DO UPDATE SET count=count+1', (bucket, now))
             return jsonify(error=error), 401
         connection.execute('DELETE FROM reader_unlock_attempts WHERE bucket=?', (bucket,))
-    return jsonify(unlocked=True)
+    expires = now + 4 * 60 * 60
+    session['reader_p_unlocked_until'] = expires
+    return jsonify(unlocked=True, expires_at=expires)
+
+
+@reader_bp.post('/api/lock-category')
+def lock_category():
+    session.pop('reader_p_unlocked_until', None)
+    return jsonify(locked=True)
 
 
 @reader_bp.cli.command('sync')
@@ -416,6 +523,16 @@ def configure_reader(app):
     app.config.setdefault('READER_DATABASE', os.environ.get('READER_DATABASE', str(PROJECT_ROOT / 'data' / 'reader.db')))
     app.config.setdefault('READER_SOURCE_CACHE', str(PROJECT_ROOT / 'instance' / 'reader_sources'))
     app.config.setdefault('READER_UPLOAD_DIR', os.environ.get('READER_UPLOAD_DIR', str(DEFAULT_UPLOAD_DIRECTORY)))
+    if 'READER_SERVER_BOOK_DIRS' not in app.config:
+        configured_roots = os.environ.get('READER_SERVER_BOOK_DIRS')
+        legacy_root = app.config.get('READER_SERVER_BOOK_DIR') or os.environ.get('READER_SERVER_BOOK_DIR')
+        if configured_roots:
+            roots = configured_roots.split(os.pathsep)
+        else:
+            roots = [app.config['READER_UPLOAD_DIR'], str(LEGACY_UPLOAD_DIRECTORY)]
+            if legacy_root:
+                roots.append(legacy_root)
+        app.config['READER_SERVER_BOOK_DIRS'] = roots
     app.config.setdefault('READER_WORDS_PER_PAGE', int(os.environ.get('READER_WORDS_PER_PAGE', '450')))
     app.config.setdefault('READER_MAX_SOURCE_BYTES', 64 * 1024 * 1024)
     initialize_database(app.config['READER_DATABASE'])

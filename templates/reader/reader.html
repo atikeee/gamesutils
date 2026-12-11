@@ -1,15 +1,15 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ book.title if book else 'Reader' }}</title>
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Literata:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Source+Serif+4:wght@400;500;600&display=swap" rel="stylesheet">
     <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <style>
-        :root { --font-size:18px; --bg:#fff; --text:#242824; --muted:#686b66; --line:#d9dfd8; --toolbar:#f6f8f5; --accent:#27654e; }
+        :root { --font-size:20px; --bg:#fff; --text:#242824; --muted:#686b66; --line:#d9dfd8; --toolbar:#f6f8f5; --accent:#27654e; }
         :root[data-theme="sepia"] { --bg:#f4eddf; --text:#3d372d; --muted:#706859; --line:#d8cdbb; --toolbar:#eee4d2; --accent:#536744; }
-        :root[data-theme="dark"] { --bg:#121212; --text:#e0e0e0; --muted:#a6ada6; --line:#353a35; --toolbar:#1b1e1b; --accent:#99cbaa; color-scheme:dark; }
+        :root[data-theme="dark"] { --bg:#121212; --text:#b8b8b0; --muted:#a6ada6; --line:#353a35; --toolbar:#1b1e1b; --accent:#99cbaa; color-scheme:dark; }
         * { box-sizing:border-box; letter-spacing:0; }
         body { margin:0; background:var(--bg); color:var(--text); font-family:'DM Sans',sans-serif; }
         a { color:inherit; text-decoration:none; }
@@ -38,8 +38,7 @@
         .sepia { background:#e9dcc3; } .dark { background:#121212; }
         .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
         main { width:100%; padding:28px 32px calc(88px + env(safe-area-inset-bottom, 0px)); }
-        .book-heading { font-family:'Literata',serif; font-size:24px; font-weight:500; line-height:1.4; margin:0 0 30px; overflow-wrap:anywhere; }
-        article { width:100%; font-family:'Literata',Georgia,serif; font-size:var(--font-size); line-height:1.85; text-align:justify; overflow-wrap:anywhere; }
+        article { width:100%; font-family:'Source Serif 4',Georgia,serif; font-size:var(--font-size); line-height:1.9; word-spacing:.06em; text-align:left; overflow-wrap:anywhere; }
         article p { margin:0 0 1.25em; }
         article h1,article h2,article h3 { text-align:left; font-weight:500; line-height:1.4; margin:1.2em 0 .6em; }
         article h1 { font-size:1.45em; } article h2 { font-size:1.25em; } article h3 { font-size:1.1em; }
@@ -48,19 +47,28 @@
         .navigation { display:flex; align-items:center; justify-content:center; gap:24px; font-size:13px; }
         .position { color:var(--muted); white-space:nowrap; }
         .status { min-height:20px; font-size:12px; color:var(--accent); margin:0; text-align:center; }
+        dialog { width:min(440px,calc(100% - 32px)); max-height:calc(100dvh - 32px); overflow:auto; padding:24px; border:1px solid var(--line); border-radius:6px; color:var(--text); background:var(--toolbar); }
+        dialog::backdrop { background:#000a; }
+        .metadata-form { display:grid; gap:14px; }
+        .metadata-form h2 { margin:0; font:500 20px 'DM Sans',sans-serif; }
+        .metadata-form label { display:grid; gap:6px; font-size:13px; }
+        .metadata-form input[type="text"] { width:100%; min-height:44px; padding:10px; border:1px solid var(--line); border-radius:4px; background:var(--bg); color:var(--text); font:inherit; }
+        .metadata-form .protection-toggle { display:flex; align-items:center; gap:9px; }
+        .metadata-form input[type="checkbox"] { width:18px; height:18px; }
+        .metadata-actions { display:flex; justify-content:flex-end; gap:8px; }
         progress { width:100%; height:3px; accent-color:var(--accent); display:block; }
-        @media(max-width:620px) { .toolbar-inner { padding:10px 12px; gap:8px; } main { padding:24px 16px calc(88px + env(safe-area-inset-bottom, 0px)); } .button { padding:9px; } .book-heading { font-size:21px; } }
+        @media(max-width:620px) { .toolbar-inner { padding:10px 12px; gap:8px; } main { padding:24px 16px calc(88px + env(safe-area-inset-bottom, 0px)); } .button { padding:9px; } }
     </style>
     <script>
         try {
-            const theme = localStorage.getItem('reader-theme') || 'light';
-            document.documentElement.dataset.theme = ['light','sepia','dark'].includes(theme) ? theme : 'light';
-            const size = Number(localStorage.getItem('reader-font-size')) || 18;
+            const theme = localStorage.getItem('reader-theme') || 'dark';
+            document.documentElement.dataset.theme = ['light','sepia','dark'].includes(theme) ? theme : 'dark';
+            const size = Number(localStorage.getItem('reader-font-size')) || 20;
             document.documentElement.style.setProperty('--font-size', Math.min(28,Math.max(14,size)) + 'px');
-        } catch (error) { document.documentElement.dataset.theme = 'light'; }
+        } catch (error) { document.documentElement.dataset.theme = 'dark'; }
     </script>
 </head>
-<body>
+<body data-csrf-token="{{ csrf_token if book else '' }}" data-metadata-url="{{ url_for('reader.update_book_metadata', book_id=book.id) if book else '' }}" data-unlock-url="{{ url_for('reader.unlock_category') }}" data-protected-unlocked="{{ 'true' if protected_unlocked|default(false) else 'false' }}">
     <header class="toolbar">
         <div class="toolbar-inner">
             <div class="title">{{ book.title if book else 'Reader' }}</div>
@@ -83,7 +91,8 @@
                         <button class="button icon" id="fontUp" type="button" title="Increase font size" aria-label="Increase font size">A+</button>
                     </div></div>
                     {% if book %}
-                    <button class="button" id="saveMarker" type="button"><i data-lucide="bookmark-plus" aria-hidden="true"></i>Save Marker</button>
+                    <button class="button" id="editBookDetails" type="button"><i data-lucide="tags" aria-hidden="true"></i>Tags &amp; Protection</button>
+                    <button class="button" id="saveMarker" type="button" data-marker-url="{{ url_for('reader.save_marker', book_id=book.id) }}" data-current-page="{{ page }}"><i data-lucide="bookmark-plus" aria-hidden="true"></i>Save Marker</button>
                     <a class="button" id="goMarker" href="{{ url_for('reader.reader', book_id=book.id, page=marker) }}"><i data-lucide="bookmark" aria-hidden="true"></i><span>Go to Marker (Page {{ marker }})</span></a>
                     <p class="status" id="markerStatus" role="status" aria-live="polite"></p>
                     {% endif %}
@@ -94,7 +103,6 @@
     </header>
     <main>
         {% if error %}<p role="alert">{{ error }}</p>{% else %}
-        <h1 class="book-heading">{{ book.title }}</h1>
         <article aria-label="Book content">{{ content|safe }}</article>
         {% endif %}
     </main>
@@ -106,6 +114,17 @@
             <a id="next" class="button icon {% if page >= page_count %}disabled{% endif %}" {% if page >= page_count %}aria-disabled="true" tabindex="-1"{% endif %} href="{{ url_for('reader.reader', book_id=book.id, page=page+1) }}" title="Next page" aria-label="Next page"><i data-lucide="chevron-right" aria-hidden="true"></i></a>
         </nav>
     </footer>
+    <dialog id="metadataDialog" aria-labelledby="metadataTitle">
+        <form class="metadata-form" id="metadataForm">
+            <h2 id="metadataTitle">Tags &amp; Protection</h2>
+            <label for="bookTags">Tags (comma-separated)<input type="text" id="bookTags" maxlength="500" value="{{ book.tag or '' }}"></label>
+            <label class="protection-toggle"><input type="checkbox" id="bookProtected" {% if book.is_protected or book.category|lower == 'p' %}checked{% endif %} {% if book.category|lower == 'p' %}disabled{% endif %}> Protect this book</label>
+            {% if not protected_unlocked|default(false) %}<label id="protectionPinField" for="protectionPin">PIN from My Media<input type="password" id="protectionPin" inputmode="numeric" pattern="[0-9]+" autocomplete="current-password" maxlength="32"></label>{% endif %}
+            {% if book.category|lower == 'p' %}<p class="position">Books in category p are always protected.</p>{% endif %}
+            <p class="status" id="metadataStatus" role="status" aria-live="polite"></p>
+            <div class="metadata-actions"><button class="button" id="closeMetadata" type="button">Cancel</button><button class="button" id="saveMetadata" type="submit">Save</button></div>
+        </form>
+    </dialog>
     {% endif %}
     <script>
         document.addEventListener('DOMContentLoaded', () => {
@@ -138,30 +157,72 @@
             document.getElementById('fontDown').addEventListener('click', () => resize(-2));
             document.getElementById('fontUp').addEventListener('click', () => resize(2));
             updateFontButtons();
-            {% if book %}
-            document.addEventListener('keydown', event => {
-                if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest('input,textarea,select,button,[contenteditable="true"]')) return;
-                const target = event.key === 'ArrowLeft' ? document.getElementById('previous') : event.key === 'ArrowRight' ? document.getElementById('next') : null;
-                if (target && !target.classList.contains('disabled')) { event.preventDefault(); location.href = target.href; }
-            });
-            document.getElementById('saveMarker').addEventListener('click', async () => {
-                const button = document.getElementById('saveMarker');
-                const status = document.getElementById('markerStatus');
-                button.disabled = true; status.textContent = '';
-                try {
-                    const response = await fetch({{ url_for('reader.save_marker', book_id=book.id)|tojson }}, {
-                        method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':{{ csrf_token|tojson }}}, body:JSON.stringify({marker:{{ page }}})
-                    });
-                    const data = await response.json();
-                    if (!response.ok) throw new Error(data.error || data.message || 'Could not save marker.');
-                    const link = document.getElementById('goMarker');
-                    const target = new URL(link.href); target.searchParams.set('page',data.marker); link.href = target.href;
-                    link.querySelector('span').textContent = `Go to Marker (Page ${data.marker})`;
-                    status.textContent = `Marker saved at Page ${data.marker}.`;
-                } catch (error) { status.textContent = error.message; }
-                finally { button.disabled = false; }
-            });
-            {% endif %}
+            const metadataButton = document.getElementById('editBookDetails');
+            if (metadataButton) {
+                const metadataDialog = document.getElementById('metadataDialog');
+                metadataButton.addEventListener('click', () => {
+                    menu.open = false;
+                    document.getElementById('metadataStatus').textContent = '';
+                    metadataDialog.showModal();
+                });
+                document.getElementById('closeMetadata').addEventListener('click', () => metadataDialog.close());
+                document.getElementById('metadataForm').addEventListener('submit', async event => {
+                    event.preventDefault();
+                    const button = document.getElementById('saveMetadata');
+                    const status = document.getElementById('metadataStatus');
+                    button.disabled = true; status.textContent = 'Saving...';
+                    try {
+                        const protectionEnabled = document.getElementById('bookProtected').checked;
+                        if (protectionEnabled && document.body.dataset.protectedUnlocked !== 'true') {
+                            const pin = document.getElementById('protectionPin')?.value || '';
+                            if (!pin) throw new Error('Enter the My Media PIN to protect this book.');
+                            const unlockResponse = await fetch(document.body.dataset.unlockUrl, {
+                                method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':document.body.dataset.csrfToken},
+                                body:JSON.stringify({password:pin})
+                            });
+                            const unlockData = await unlockResponse.json();
+                            if (!unlockResponse.ok) throw new Error(unlockData.error || 'Could not unlock protected books.');
+                            document.body.dataset.protectedUnlocked = 'true';
+                            document.getElementById('protectionPinField')?.remove();
+                        }
+                        const response = await fetch(document.body.dataset.metadataUrl, {
+                            method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':document.body.dataset.csrfToken},
+                            body:JSON.stringify({tag:document.getElementById('bookTags').value,
+                                is_protected:protectionEnabled})
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || 'Could not save book details.');
+                        status.textContent = 'Book details saved.';
+                        window.setTimeout(() => metadataDialog.close(), 600);
+                    } catch (error) { status.textContent = error.message; }
+                    finally { button.disabled = false; }
+                });
+            }
+            const saveMarkerButton = document.getElementById('saveMarker');
+            if (saveMarkerButton) {
+                document.addEventListener('keydown', event => {
+                    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest('input,textarea,select,button,[contenteditable="true"]')) return;
+                    const target = event.key === 'ArrowLeft' ? document.getElementById('previous') : event.key === 'ArrowRight' ? document.getElementById('next') : null;
+                    if (target && !target.classList.contains('disabled')) { event.preventDefault(); location.href = target.href; }
+                });
+                saveMarkerButton.addEventListener('click', async () => {
+                    const status = document.getElementById('markerStatus');
+                    saveMarkerButton.disabled = true; status.textContent = '';
+                    try {
+                        const response = await fetch(saveMarkerButton.dataset.markerUrl, {
+                            method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':document.body.dataset.csrfToken},
+                            body:JSON.stringify({marker:Number(saveMarkerButton.dataset.currentPage)})
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.error || data.message || 'Could not save marker.');
+                        const link = document.getElementById('goMarker');
+                        const target = new URL(link.href); target.searchParams.set('page',data.marker); link.href = target.href;
+                        link.querySelector('span').textContent = `Go to Marker (Page ${data.marker})`;
+                        status.textContent = `Marker saved at Page ${data.marker}.`;
+                    } catch (error) { status.textContent = error.message; }
+                    finally { saveMarkerButton.disabled = false; }
+                });
+            }
         });
     </script>
 </body>

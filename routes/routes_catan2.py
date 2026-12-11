@@ -11,7 +11,7 @@ import re
 import math
 from functools import wraps
 from collections import Counter
-from routes.catan_dice import roll_number_dice
+from routes.catan_dice import reset_dice_history, roll_number_dice
 from routes.catan2_db import (
     load_latest_catan_board_state_from_json as db_load_board_json,
     save_catan_board_state_to_json as db_save_board_json,
@@ -1779,6 +1779,10 @@ def configure_routes_catan2(app, socketio):
             session.pop('catan2_player_access', None)
         except Exception as e:
             return jsonify({"status": "error", "message": f"Failed to reset game state: {e}"}), 500
+        try:
+            reset_dice_history()
+        except OSError as e:
+            return jsonify({"status": "error", "message": f"Game reset, but dice history could not be initialized: {e}"}), 500
 
         socketio.emit('catan2_undo_history_reset')
         socketio.emit('catan2_board_edit_state', {'editable': True})
@@ -2097,7 +2101,7 @@ def configure_routes_catan2(app, socketio):
         )
         dice = ([3, 4] if DEBUG_FORCE_ROLL_SEVEN
             else list(alchemist_dice) if alchemist_used
-            else roll_number_dice(state,  alg = 3 ))
+            else roll_number_dice(state,  alg = 4 ))
         alchemist_used = alchemist_used and not DEBUG_FORCE_ROLL_SEVEN
         robber_move_available = sum(dice) == 7
         state['_pendingDiscards'] = {

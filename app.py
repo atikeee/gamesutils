@@ -25,6 +25,7 @@ from routes.routes_deploy import configure_routes_deploy
 from routes.routes_weather import configure_routes_weather
 from routes.routes_remotecontrol import remote_bp
 from routes.routes_reader import configure_reader
+from routes.routes_pastebin import configure_routes_pastebin
 
 import os
 import random
@@ -63,6 +64,7 @@ configure_routes_deploy(app)
 configure_routes_weather(app)
 app.register_blueprint(remote_bp)
 configure_reader(app)
+configure_routes_pastebin(app)
 
 if __name__ == '__main__':
     #app.run(debug=True, host='0.0.0.0')
