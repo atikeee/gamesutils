@@ -38,6 +38,13 @@
         .status { min-width: 160px; color: var(--muted); }
         .status[data-state="complete"] { color: var(--accent); }
         .status[data-state="failed"] { color: var(--bad); }
+        .recent h2 { margin: 0 0 8px; font-size: 18px; }
+        .recent ul { list-style: none; margin: 0; padding: 0; }
+        .recent li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+        .recent li:last-child { border-bottom: 0; }
+        .recent a { min-width: 0; overflow-wrap: anywhere; }
+        .recent time { flex-shrink: 0; color: var(--muted); font-size: 13px; }
+        #recentMessage { margin: 0; color: var(--muted); }
         .hidden { display: none; }
     </style>
 </head>
@@ -74,6 +81,12 @@
                 <tbody id="rows"></tbody>
             </table>
         </div>
+    </section>
+
+    <section class="panel recent" aria-labelledby="recentHeading">
+        <h2 id="recentHeading">Recent Downloads</h2>
+        <p id="recentMessage" role="status">Loading...</p>
+        <ul id="recentDownloads"></ul>
     </section>
 </main>
 <script>
@@ -192,6 +205,32 @@
         if (!response.ok || !result.success) throw new Error(result.error || `Request failed (${response.status}).`);
         return result;
     }
+
+    async function loadRecentDownloads() {
+        try {
+            const response = await fetch('/mm/api/download/recent', { cache: 'no-store' });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error('Could not load recent downloads.');
+            $('recentDownloads').replaceChildren(...result.items.map(item => {
+                const link = document.createElement('a');
+                link.href = `/mm/api/download/recent/${encodeURIComponent(item.id)}`;
+                link.textContent = item.title;
+                link.download = '';
+                const time = document.createElement('time');
+                time.dateTime = item.downloaded_at.replace(' ', 'T') + 'Z';
+                time.textContent = new Date(time.dateTime).toLocaleString();
+                const entry = document.createElement('li');
+                entry.append(link, time);
+                return entry;
+            }));
+            $('recentMessage').textContent = result.items.length ? '' : 'No recent video downloads.';
+        } catch (error) {
+            $('recentMessage').textContent = 'Could not load recent downloads.';
+        }
+    }
+
+    loadRecentDownloads();
+    setInterval(loadRecentDownloads, 10000);
 
     $('sourceForm').addEventListener('submit', async event => {
         event.preventDefault();

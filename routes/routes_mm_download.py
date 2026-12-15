@@ -4,10 +4,10 @@ import re
 import shutil
 import urllib.parse
 from pathlib import Path
-from flask import Blueprint, current_app, jsonify, render_template, request, session
+from flask import Blueprint, current_app, jsonify, render_template, request, send_file, session
 from routes.media_manager import normalize_chapter_timestamps, download_folder, start_batch_download
 from routes.mm_config import load_mm_config, mm_db_path, mm_path
-from routes.routes_mm import _register_media_download, extract_video_id, get_db_connection, get_vdo_roots, init_db
+from routes.routes_mm import _init_recent_downloads, _register_media_download, extract_video_id, get_db_connection, get_vdo_roots, init_db, resolve_vdo_file
 
 routes_mm_download = Blueprint('routes_mm_download', __name__)
 
@@ -135,6 +135,49 @@ def _clean_row(row):
 @routes_mm_download.route('/mm/download')
 def mm_download():
     return render_template('mm/download.html', sites=[_site_label(name) for name in _download_sites()])
+
+
+def _recent_downloads_connection():
+    db_path = mm_db_path('vdo_db')
+    conn = get_db_connection(db_path)
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'videos'").fetchone():
+        conn.close()
+        init_db(db_path)
+        conn = get_db_connection(db_path)
+    _init_recent_downloads(conn)
+    conn.commit()
+    return conn
+
+
+@routes_mm_download.route('/mm/api/download/recent')
+def api_recent_downloads():
+    conn = _recent_downloads_connection()
+    try:
+        rows = conn.execute("""
+            SELECT recent_downloads.id, videos.title, recent_downloads.downloaded_at
+            FROM recent_downloads JOIN videos ON videos.id = recent_downloads.video_id
+            ORDER BY recent_downloads.id DESC LIMIT 30
+        """).fetchall()
+        return jsonify({'success': True, 'items': [dict(row) for row in rows]})
+    finally:
+        conn.close()
+
+
+@routes_mm_download.route('/mm/api/download/recent/<int:download_id>')
+def api_recent_download_file(download_id):
+    conn = _recent_downloads_connection()
+    try:
+        row = conn.execute("""
+            SELECT videos.url FROM recent_downloads
+            JOIN videos ON videos.id = recent_downloads.video_id
+            WHERE recent_downloads.id = ?
+        """, (download_id,)).fetchone()
+    finally:
+        conn.close()
+    path = resolve_vdo_file(row['url']) if row else None
+    if not path:
+        return 'File not found', 404
+    return send_file(path, as_attachment=True, conditional=True, download_name=os.path.basename(path))
 
 
 @routes_mm_download.route('/mm/api/download/process', methods=['POST'])

@@ -1,0 +1,96 @@
+{% extends "work/base.html" %}
+
+{% block title %}Linux - Work{% endblock %}
+{% block body_class %}work-linux{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/work_linux.css') }}?v=3">
+{% endblock %}
+
+{% block content %}
+<main class="linux-shell">
+    <nav class="linux-subtabs" aria-label="Linux tools">
+        <a href="{{ url_for('linux_find_path_page') }}" aria-current="page">Find Path</a>
+    </nav>
+
+    <header class="linux-header">
+        <div>
+            <h1>Find Path</h1>
+            <p>Search approved Intel Linux systems for matching paths.</p>
+        </div>
+    </header>
+
+    <section class="linux-search-panel" aria-labelledby="linux-search-title">
+        <h2 id="linux-search-title">Path filters</h2>
+        <form id="linuxFindPathForm">
+            <div class="linux-field-grid">
+                <label>
+                    <span>Tech <strong>*</strong></span>
+                    <input id="linuxTech" name="tech" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" autocomplete="off" list="linuxTechSuggestions" required placeholder="4 digits">
+                    <datalist id="linuxTechSuggestions">
+                        {% for value in suggestions.tech %}<option value="{{ value }}"></option>{% endfor %}
+                    </datalist>
+                </label>
+                <label>
+                    <span>Top <strong>*</strong></span>
+                    <input id="linuxTop" name="top" type="text" autocomplete="off" list="linuxTopSuggestions" required>
+                    <datalist id="linuxTopSuggestions">
+                        {% for value in suggestions.top %}<option value="{{ value }}"></option>{% endfor %}
+                    </datalist>
+                </label>
+                <label>
+                    <span>Prod <strong>*</strong></span>
+                    <input id="linuxProd" name="prod" type="text" autocomplete="off" list="linuxProdSuggestions" required>
+                    <datalist id="linuxProdSuggestions">
+                        {% for value in suggestions.prod %}<option value="{{ value }}"></option>{% endfor %}
+                    </datalist>
+                </label>
+                <label>
+                    <span>Design</span>
+                    <input id="linuxDesign" name="design" type="text" autocomplete="off" list="linuxDesignSuggestions">
+                    <datalist id="linuxDesignSuggestions">
+                        {% for value in suggestions.design %}<option value="{{ value }}"></option>{% endfor %}
+                    </datalist>
+                </label>
+                <label>
+                    <span>Mask Layer</span>
+                    <input id="linuxMaskLayer" name="masklayer" type="text" autocomplete="off" list="linuxMaskLayerSuggestions">
+                    <datalist id="linuxMaskLayerSuggestions">
+                        {% for value in suggestions.masklayer %}<option value="{{ value }}"></option>{% endfor %}
+                    </datalist>
+                </label>
+                <label>
+                    <span>Module</span>
+                    <input id="linuxModule" name="module" type="text" autocomplete="off" list="linuxModuleSuggestions">
+                    <datalist id="linuxModuleSuggestions">
+                        {% for value in suggestions.module %}<option value="{{ value }}"></option>{% endfor %}
+                    </datalist>
+                </label>
+            </div>
+
+            <fieldset class="linux-mode">
+                <legend>Search type</legend>
+                <label><input type="radio" name="mode" value="module" checked> Module path</label>
+                <label><input type="radio" name="mode" value="top"> Top path</label>
+            </fieldset>
+
+            <div class="linux-actions">
+                <button id="linuxFindPathSubmit" class="btn-primary" type="submit">Find Paths</button>
+                <button id="linuxConnectionTest" type="button">Test</button>
+                <span id="linuxFindPathStatus" role="status" aria-live="polite"></span>
+            </div>
+        </form>
+    </section>
+
+    <section class="linux-command-panel" hidden>
+        <h2>SSH command</h2>
+        <pre id="linuxCommandOutput"></pre>
+    </section>
+
+    <section id="linuxResults" class="linux-results" aria-live="polite"></section>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/work_linux.js') }}?v=8"></script>
+{% endblock %}

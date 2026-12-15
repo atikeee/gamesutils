@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paste Bin /{{ slot }}</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet">
+  <style>
+    :root { color-scheme: dark; --bg: #0d1117; --surface: #161b22; --border: #30363d; --text: #e6edf3; --muted: #9aa8b8; --blue: #58a6ff; --green: #67d5a5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); font-family: 'DM Sans', sans-serif; background-image: linear-gradient(rgba(255,255,255,.015) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.015) 1px, transparent 1px); background-size: 40px 40px; }
+    header { min-height: 58px; display: flex; align-items: center; gap: 20px; padding: 0 24px; border-bottom: 1px solid var(--border); background: var(--bg); }
+    header a { color: var(--muted); text-decoration: none; font-size: 14px; }
+    header a:hover { color: var(--text); }
+    header strong { font-family: 'Syne', sans-serif; font-size: 16px; }
+    main { max-width: 1100px; margin: 0 auto; padding: 36px 24px 48px; }
+    .heading { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 24px; }
+    .eyebrow { color: var(--green); font-size: 12px; font-weight: 700; text-transform: uppercase; }
+    h1 { font-family: 'Syne', sans-serif; font-size: 30px; margin: 7px 0 0; }
+    .slot { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; }
+    select, button { font: inherit; }
+    select { color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 5px; padding: 8px 30px 8px 10px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-bottom: 0; border-radius: 6px 6px 0 0; }
+    button { min-height: 38px; padding: 8px 15px; border: 1px solid var(--border); border-radius: 5px; color: var(--text); background: #212a35; font-weight: 600; cursor: pointer; }
+    button:hover { border-color: var(--blue); }
+    button:disabled { opacity: .5; cursor: wait; }
+    button.primary { color: #071b16; background: var(--green); border-color: var(--green); }
+    button.danger { color: #ff9a94; margin-left: auto; }
+    textarea { display: block; width: 100%; min-height: 420px; height: 55vh; resize: vertical; padding: 20px; color: var(--text); background: #111820; border: 1px solid var(--border); border-radius: 0 0 6px 6px; font: 14px/1.6 Consolas, monospace; }
+    textarea:focus, button:focus-visible, select:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+    .footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 13px; }
+    #status { color: var(--green); min-height: 20px; }
+    #status.error { color: #ff9a94; }
+    dialog { width: min(620px, calc(100% - 32px)); max-height: 85vh; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 20px; }
+    dialog::backdrop { background: rgba(0,0,0,.7); }
+    dialog h2 { font: 700 20px 'Syne', sans-serif; margin: 0; }
+    .dialog-head, .dialog-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .dialog-row[hidden] { display: none; }
+    .dialog-head { justify-content: space-between; margin-bottom: 16px; }
+    .dialog-row { margin-top: 12px; }
+    .dialog-row label { display: flex; flex: 1 1 240px; flex-direction: column; gap: 5px; font-size: 13px; color: var(--muted); }
+    .dialog-row input { min-width: 0; width: 100%; padding: 9px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 4px; font: inherit; }
+    #trilium-path { overflow-wrap: anywhere; color: var(--muted); font-size: 13px; }
+    #trilium-children { display: grid; gap: 4px; max-height: 220px; overflow-y: auto; margin-top: 10px; }
+    #trilium-children button { text-align: left; overflow-wrap: anywhere; }
+    #trilium-status { min-height: 20px; color: var(--green); font-size: 13px; overflow-wrap: anywhere; }
+    #trilium-status.error { color: #ff9a94; }
+    @media (max-width: 520px) { header { padding: 0 16px; } main { padding: 28px 16px; } .heading { align-items: start; } h1 { font-size: 25px; } .toolbar { gap: 6px; } button { padding: 8px 11px; } button.danger { margin-left: 0; } textarea { min-height: 360px; } }
+  </style>
+</head>
+<body>
+  <header><a href="/index">Dashboard</a><strong>Paste Bin</strong></header>
+  <main>
+    <div class="heading">
+      <div><div class="eyebrow">Shared text</div><h1>Paste Bin {{ slot }}</h1></div>
+      <label class="slot">Saved slot <select id="slot" aria-label="Choose a saved slot"><option value="" selected disabled>Choose</option>{% for letter in occupied_slots %}<option value="{{ letter }}">{{ letter }}</option>{% endfor %}</select></label>
+    </div>
+    <div class="toolbar">
+      <button id="copy" type="button">Copy</button>
+      <button id="paste" class="primary" type="button">Paste</button>
+      <button id="save" type="button">Save</button>
+      {% if slot in '0123456789' %}
+      <button id="trilium-open" type="button">Trilium</button>
+      {% endif %}
+      <button id="clear" class="danger" type="button">Clear</button>
+    </div>
+    <textarea id="content" aria-label="Paste bin text" spellcheck="false"></textarea>
+    <div class="footer"><span id="status" role="status" aria-live="polite"></span><span>Public slot &middot; 10 MiB maximum</span></div>
+  </main>
+  {% if slot in '0123456789' %}
+  <dialog id="trilium-dialog" aria-labelledby="trilium-title">
+    <div class="dialog-head"><h2 id="trilium-title">Trilium Notes</h2><button id="trilium-close" type="button" aria-label="Close Trilium">Close</button></div>
+    <div class="dialog-row" id="trilium-login" hidden><label>ETAPI token<input id="trilium-token" type="password" autocomplete="off" spellcheck="false"></label><button id="trilium-connect" type="button">Save and connect</button></div>
+    <div id="trilium-browser" hidden>
+      <div class="dialog-row"><button id="trilium-up" type="button">Up</button><button id="trilium-retry" type="button">Reload</button><span id="trilium-path"></span><button id="trilium-disconnect" type="button">Change token</button></div>
+      <div id="trilium-children"></div>
+      <div class="dialog-row"><button id="trilium-append" type="button">Append to selected note</button></div>
+      <div class="dialog-row"><label>New note title<input id="trilium-new-title" maxlength="200" autocomplete="off"></label><button id="trilium-create" type="button">Create child note</button></div>
+    </div>
+    <p id="trilium-status" role="status" aria-live="polite"></p>
+  </dialog>
+  {% endif %}
+  <script>
+    const editor = document.getElementById('content');
+    const status = document.getElementById('status');
+    const buttons = document.querySelectorAll('button');
+    const slotSelect = document.getElementById('slot');
+    const maxBytes = {{ max_bytes | tojson }};
+    editor.value = {{ content | tojson }};
+    let savedText = editor.value;
+    let busy = false;
+
+    function syncControls() {
+      buttons.forEach(button => button.disabled = busy);
+      slotSelect.disabled = busy;
+    }
+
+    function showStatus(message, error = false) {
+      status.textContent = message;
+      status.classList.toggle('error', error);
+    }
+
+    function showOccupiedSlots(slots) {
+      const placeholder = new Option('Choose', '', true, true);
+      placeholder.disabled = true;
+      slotSelect.replaceChildren(placeholder, ...slots.map(letter => new Option(letter, letter)));
+    }
+
+    async function update(method, text = '') {
+      if (busy) return false;
+      if (method === 'POST' && new TextEncoder().encode(text).length > maxBytes) {
+        showStatus('Text exceeds the 10 MiB limit.', true);
+        return false;
+      }
+      busy = true;
+      syncControls();
+      editor.readOnly = true;
+      try {
+        const response = await fetch(window.location.pathname, {
+          method,
+          headers: { 'X-Pastebin-Request': '1', 'Content-Type': 'text/plain; charset=utf-8' },
+          body: method === 'POST' ? text : undefined,
+          cache: 'no-store'
+        });
+        if (!response.ok || response.redirected) throw new Error(response.status === 413 ? 'Text exceeds the 10 MiB limit.' : 'Unable to save. Please try again.');
+        const result = await response.json();
+        if (result.status !== (method === 'DELETE' ? 'cleared' : 'saved')) throw new Error('Unable to save. Please try again.');
+        showOccupiedSlots(result.occupied_slots);
+        savedText = text;
+        showStatus(method === 'DELETE' ? 'Cleared.' : 'Saved.');
+        return true;
+      } catch (error) {
+        showStatus(error.message, true);
+        return false;
+      } finally {
+        busy = false;
+        syncControls();
+        editor.readOnly = false;
+      }
+    }
+
+    document.getElementById('copy').addEventListener('click', async () => {
+      try {
+        if (!navigator.clipboard || !navigator.clipboard.writeText) throw new Error();
+        await navigator.clipboard.writeText(editor.value);
+        showStatus('Copied to clipboard.');
+      } catch (error) {
+        editor.focus();
+        editor.select();
+        showStatus('Clipboard access unavailable. Text selected for manual copy.', true);
+      }
+    });
+    document.getElementById('paste').addEventListener('click', async () => {
+      try {
+        if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error();
+        const text = await navigator.clipboard.readText();
+        editor.value = text;
+        await update('POST', editor.value);
+      } catch (error) {
+        showStatus('Clipboard access unavailable. Paste into the editor and select Save.', true);
+      }
+    });
+    document.getElementById('save').addEventListener('click', () => update('POST', editor.value));
+    document.getElementById('clear').addEventListener('click', async () => {
+      if (await update('DELETE')) editor.value = '';
+    });
+    {% if slot in '0123456789' %}
+    const triliumDialog = document.getElementById('trilium-dialog');
+    const triliumLogin = document.getElementById('trilium-login');
+    const triliumBrowser = document.getElementById('trilium-browser');
+    const triliumStatus = document.getElementById('trilium-status');
+    const triliumTokenInput = document.getElementById('trilium-token');
+    const triliumChildren = document.getElementById('trilium-children');
+    const triliumPath = document.getElementById('trilium-path');
+    let triliumStack = [];
+    let triliumWorking = false;
+
+    function triliumMessage(message, error = false) {
+      triliumStatus.textContent = message;
+      triliumStatus.classList.toggle('error', error);
+    }
+
+    async function triliumRequest(path, options = {}) {
+      const response = await fetch('/trilium/api' + path, {
+        ...options,
+        headers: { 'X-Pastebin-Request': '1', ...(options.headers || {}) },
+        cache: 'no-store'
+      });
+      if (!response.ok || response.redirected) {
+        const body = await response.text();
+        let message;
+        try { message = JSON.parse(body).error; } catch (error) {
+          message = new DOMParser().parseFromString(body, 'text/html').querySelector('p')?.textContent;
+        }
+        throw new Error(message || 'Trilium request failed (HTTP ' + response.status + ').');
+      }
+      return response.json();
+    }
+
+    async function triliumAction(action) {
+      if (triliumWorking) return;
+      triliumWorking = true;
+      triliumDialog.querySelectorAll('button').forEach(button => button.disabled = true);
+      triliumMessage('Loading...');
+      try {
+        await action();
+      } catch (error) {
+        triliumMessage(error.message || 'Trilium request failed.', true);
+      } finally {
+        triliumWorking = false;
+        triliumDialog.querySelectorAll('button').forEach(button => button.disabled = false);
+        document.getElementById('trilium-up').disabled = triliumStack.length <= 1;
+        document.getElementById('trilium-append').disabled = triliumStack.length === 0;
+        document.getElementById('trilium-create').disabled = triliumStack.length === 0;
+      }
+    }
+
+    async function showTriliumNote(noteId, navigation) {
+      const result = await triliumRequest('/children/' + encodeURIComponent(noteId));
+      if (navigation === 'reset') triliumStack = [result.note];
+      else if (navigation === 'up') triliumStack.pop();
+      else if (navigation === 'refresh') triliumStack[triliumStack.length - 1] = result.note;
+      else triliumStack.push(result.note);
+      triliumPath.textContent = triliumStack.map(note => note.title || note.id).join(' / ');
+      triliumChildren.replaceChildren();
+      result.children.forEach(note => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = note.title || note.id;
+        button.addEventListener('click', () => triliumAction(() => showTriliumNote(note.id, 'down')));
+        triliumChildren.append(button);
+      });
+      triliumMessage(result.children.length ? '' : 'No child notes.');
+    }
+
+    document.getElementById('trilium-open').addEventListener('click', () => {
+      triliumDialog.showModal();
+      triliumAction(async () => {
+        triliumLogin.hidden = true;
+        triliumBrowser.hidden = true;
+        triliumStack = [];
+        triliumChildren.replaceChildren();
+        triliumPath.textContent = '';
+        const config = await triliumRequest('/config');
+        if (!config.configured) {
+          triliumLogin.hidden = false;
+          triliumBrowser.hidden = true;
+          triliumMessage('Enter the ETAPI token to connect.');
+          return;
+        }
+        triliumBrowser.hidden = false;
+        await showTriliumNote('root', 'reset');
+      });
+    });
+    document.getElementById('trilium-close').addEventListener('click', () => triliumDialog.close());
+    document.getElementById('trilium-connect').addEventListener('click', () => triliumAction(async () => {
+      if (!window.isSecureContext) throw new Error('Trilium requires HTTPS or localhost.');
+      if (!triliumTokenInput.value.trim()) throw new Error('Enter your Trilium ETAPI token.');
+      await triliumRequest('/config', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: triliumTokenInput.value.trim() })
+      });
+      triliumTokenInput.value = '';
+      triliumLogin.hidden = true;
+      triliumBrowser.hidden = false;
+      await showTriliumNote('root', 'reset');
+    }));
+    document.getElementById('trilium-up').addEventListener('click', () => triliumAction(() => showTriliumNote(triliumStack[triliumStack.length - 2].id, 'up')));
+    document.getElementById('trilium-retry').addEventListener('click', () => triliumAction(() => showTriliumNote('root', 'reset')));
+    document.getElementById('trilium-disconnect').addEventListener('click', () => {
+      triliumStack = [];
+      triliumChildren.replaceChildren();
+      triliumPath.textContent = '';
+      triliumBrowser.hidden = true;
+      triliumLogin.hidden = false;
+      triliumMessage('Enter a replacement ETAPI token.');
+    });
+    async function saveToTrilium(mode) {
+      if (!editor.value) throw new Error('The text box is empty.');
+      const title = document.getElementById('trilium-new-title').value;
+      const result = await triliumRequest('/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode, note_id: triliumStack[triliumStack.length - 1].id, title, text: editor.value })
+      });
+      if (mode === 'create') {
+        document.getElementById('trilium-new-title').value = '';
+        try {
+          await showTriliumNote(triliumStack[triliumStack.length - 1].id, 'refresh');
+        } catch (error) {
+          triliumMessage('Created: ' + result.title + '. Could not refresh the note list.', true);
+          return;
+        }
+      }
+      triliumMessage(mode === 'create' ? 'Created: ' + result.title : 'Appended to: ' + result.title);
+    }
+    document.getElementById('trilium-append').addEventListener('click', () => triliumAction(() => saveToTrilium('append')));
+    document.getElementById('trilium-create').addEventListener('click', () => triliumAction(() => saveToTrilium('create')));
+    {% endif %}
+    slotSelect.addEventListener('change', event => {
+      window.location.href = '/' + event.target.value;
+    });
+    window.addEventListener('beforeunload', event => {
+      if (editor.value !== savedText) event.preventDefault();
+    });
+  </script>
+</body>
+</html>

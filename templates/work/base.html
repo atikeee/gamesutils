@@ -14,7 +14,8 @@
             ('triage_email_dashboard', 'Email Triage', ['triage_email_dashboard']),
             ('triage_its_dashboard', 'HSD-ES Tickets', ['triage_its_dashboard']),
             ('links', 'Useful Links', ['links', 'links_edit']),
-            ('acronyms', 'Acronyms', ['acronyms'])
+            ('acronyms', 'Acronyms', ['acronyms']),
+            ('linux_find_path_page', 'Linux', ['linux_find_path_page'])
         ] %}
         <a href="{{ url_for(endpoint) }}"{% if request.endpoint in active_endpoints %} aria-current="page"{% endif %}>{{ label }}</a>
         {% endfor %}

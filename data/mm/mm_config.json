@@ -32,13 +32,13 @@
       "label": "Facebook",
       "hosts": ["facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com", "fb.watch"],
       "audio": {"database": "mp3_db", "root": "download_audio_root"},
-      "video": {"database": "vdo_db", "root": "download_x_root"}
+      "video": {"database": "vdo_db", "root": "download_video_root"}
     }
     ,
     "pornhub": {
       "label": "Pornhub",
       "hosts": ["pornhub.com", "www.pornhub.com", "m.pornhub.com"],
-      "video": {"database": "x_db", "root": "download_video_root"}
+      "video": {"database": "x_db", "root": "download_x_root"}
     }
   },
   "tv": {

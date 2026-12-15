@@ -1847,6 +1847,17 @@ def _render_media_library(media_source, local_kind=None):
                            library_ticket=request.args.get('library_ticket') if local_kind else None,
                            route_endpoint=f'routes_mm.mm_{local_kind}' if local_kind else 'routes_mm.mm_youtube')
 
+def _init_recent_downloads(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS recent_downloads (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            video_id INTEGER NOT NULL UNIQUE,
+            downloaded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (video_id) REFERENCES videos(id) ON DELETE CASCADE
+        )
+    """)
+
+
 def _register_media_download(record, kind, path, info, db_path=None):
     record = dict(record)
     record['playlist'] = normalize_media_label(record.get('playlist'))
@@ -1892,6 +1903,11 @@ def _register_media_download(record, kind, path, info, db_path=None):
             conn.execute('INSERT OR IGNORE INTO tags (name) VALUES (?)', (tag,))
             tag_id = conn.execute('SELECT id FROM tags WHERE name = ?', (tag,)).fetchone()['id']
             conn.execute('INSERT INTO video_tags (video_id, tag_id) VALUES (?, ?)', (video_row_id, tag_id))
+        if os.path.normcase(os.path.realpath(db_path)) == os.path.normcase(os.path.realpath(get_vdo_db_path())):
+            _init_recent_downloads(conn)
+            conn.execute('DELETE FROM recent_downloads WHERE video_id = ?', (video_row_id,))
+            conn.execute('INSERT INTO recent_downloads (video_id) VALUES (?)', (video_row_id,))
+            conn.execute('DELETE FROM recent_downloads WHERE id NOT IN (SELECT id FROM recent_downloads ORDER BY id DESC LIMIT 30)')
         conn.commit()
     finally:
         conn.close()

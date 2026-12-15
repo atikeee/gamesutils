@@ -242,8 +242,8 @@ def library():
             conditions.append(f'{key}=?')
             values.append(filters[key])
     if filters['tag']:
-        conditions.append("instr(lower(coalesce(tag, '')), lower(?)) > 0")
-        values.append(filters['tag'])
+        conditions.append("(instr(lower(title), lower(?)) > 0 OR instr(lower(coalesce(tag, '')), lower(?)) > 0)")
+        values.extend([filters['tag'], filters['tag']])
     where = ' WHERE ' + ' AND '.join(conditions) if conditions else ''
     total = connection.execute('SELECT count(*) FROM books' + where, values).fetchone()[0]
     page_count = max(1, (total + 11) // 12)

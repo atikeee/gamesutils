@@ -70,14 +70,14 @@
         <header>
             <div><a class="home" href="/index">Game Hub</a><h1>Library</h1></div>
             <div class="tools">
-                <button class="button primary" id="addBookButton" type="button"><i data-lucide="plus" aria-hidden="true"></i>Add Book</button>
+                <button class="button primary icon" id="addBookButton" type="button" title="Add Book" aria-label="Add Book"><i data-lucide="plus" aria-hidden="true"></i></button>
                 <button class="button icon" id="protectedToggle" type="button" title="{{ 'Lock protected books' if unlocked else 'Unlock protected books' }}" aria-label="{{ 'Lock protected books' if unlocked else 'Unlock protected books' }}"><i data-lucide="{{ 'lock-open' if unlocked else 'lock-keyhole' }}" aria-hidden="true"></i></button>
             </div>
         </header>
         <form class="filters" id="filtersForm" method="get">
             <label>Category<select name="category" id="category" required>{% for item in categories %}<option value="{{ item }}" {% if filters.category == item %}selected{% endif %}>{{ item }}</option>{% endfor %}</select></label>
             <label>Subcategory<select name="subcategory"><option value="">All subcategories</option>{% for item in subcategories %}<option value="{{ item }}" {% if filters.subcategory == item %}selected{% endif %}>{{ item }}</option>{% endfor %}</select></label>
-            <label>Tag<input type="search" name="tag" id="tagFilter" value="{{ filters.tag }}" autocomplete="off" maxlength="200"></label>
+            <label>Title or tag<input type="search" name="tag" id="tagFilter" value="{{ filters.tag }}" autocomplete="off" maxlength="200"></label>
             <a class="home" href="{{ url_for('reader.library') }}">Clear</a>
         </form>
         <p id="filterError" class="error" role="alert" hidden></p>
@@ -206,7 +206,9 @@
                     if (controller.signal.aborted) return;
                     results.replaceChildren(...nextResults.childNodes);
                     const subcategory = documentResult.querySelector('#filtersForm select[name="subcategory"]');
+                    const selectedSubcategory = filters.elements.subcategory.value;
                     filters.elements.subcategory.replaceChildren(...subcategory.childNodes);
+                    filters.elements.subcategory.value = selectedSubcategory;
                     config.unlockRequired = documentResult.body.dataset.unlockRequired;
                     config.unlockRedirect = documentResult.body.dataset.unlockRedirect;
                     document.getElementById('addBookForm').elements.category.value = filters.elements.category.value;

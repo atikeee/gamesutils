@@ -1,0 +1,36 @@
+.work-linux { min-width: 760px; }
+.work-linux .linux-shell { width: min(1100px, calc(100% - 40px)); margin: 24px auto 40px; }
+.linux-subtabs { display: flex; height: 44px; margin: -24px -20px 16px; padding: 0 20px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.linux-subtabs a, .linux-subtabs a:visited { display: flex; align-items: center; padding: 8px 14px; border-bottom: 3px solid transparent; color: var(--muted); text-decoration: none; font-weight: 700; }
+.linux-subtabs a[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent); }
+.linux-header { border: 0; background: transparent; padding: 0 0 14px; }
+.linux-header h1 { flex: none; }
+.linux-header p { color: var(--muted); }
+.linux-search-panel, .linux-command-panel { margin-bottom: 18px; padding: 18px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.linux-search-panel h2, .linux-command-panel h2 { margin-bottom: 14px; }
+.linux-field-grid { display: grid; grid-template-columns: repeat(6, minmax(120px, 1fr)); gap: 12px; }
+.linux-field-grid label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-weight: 600; }
+.linux-field-grid input { width: 100%; }
+#linuxTech,
+#linuxDesign { width: 100%; min-width: 0; }
+.linux-field-grid strong { color: var(--red); }
+.linux-mode { display: flex; gap: 18px; align-items: center; margin: 16px 0 0; padding: 10px 12px; }
+.linux-mode label { display: flex; align-items: center; gap: 6px; }
+.linux-actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+#linuxFindPathStatus { color: var(--muted); }
+#linuxFindPathStatus.error { color: var(--red); background: transparent; border: 0; padding: 0; }
+.linux-command-panel pre { margin: 0; padding: 12px; overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--input); color: var(--amber); white-space: pre-wrap; }
+.linux-results { display: grid; gap: 12px; }
+.linux-host-result { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); overflow: hidden; }
+.linux-host-header { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--raised); }
+.linux-host-header strong { overflow-wrap: anywhere; }
+.linux-host-state.ok { color: var(--green); }
+.linux-host-state.error { color: var(--red); }
+.linux-path-list { max-height: 420px; margin: 0; padding: 10px 14px 10px 34px; overflow: auto; }
+.linux-path-list li { padding: 3px 0; font-family: Consolas, monospace; overflow-wrap: anywhere; }
+.linux-host-empty { margin: 0; padding: 12px 14px; color: var(--muted); }
+.linux-host-output { margin: 10px 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--input); color: var(--green); white-space: pre-wrap; overflow-wrap: anywhere; }
+.linux-host-error { color: var(--red); }
+@media (max-width: 900px) {
+    .linux-field-grid { grid-template-columns: repeat(2, minmax(140px, 1fr)); }
+}
