@@ -1,11 +1,15 @@
 import json
 import os
+import re
 import subprocess
-from flask import Blueprint, jsonify, render_template, request
+import threading
+from flask import Blueprint, current_app, jsonify, render_template, request
 
 remote_bp = Blueprint('remote_control', __name__)
 
-CONFIG_PATH = os.path.join(os.getcwd(), 'data', 'mm', 'mm_config.json')
+CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'data', 'remote_control.json')
+_switch_cache = {}
+_switch_lock = threading.Lock()
 
 KEY_MAP = {
     'power': '26',
@@ -35,26 +39,19 @@ KEY_MAP = {
 
 
 
+def load_config():
+    with open(CONFIG_PATH, 'r', encoding='utf-8') as config_file:
+        return json.load(config_file)
+
+
 def load_tv_config():
-    """Reads TV settings dynamically from data/mm/mm_config.json."""
-    try:
-        with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-            tv = data.get('tv', {})
-            return {
-                'ip': tv.get('ip', '192.168.0.245'),
-                'port': str(tv.get('adb_port', 5555)),
-                'adb_bin': tv.get('adb_executable', 'adb'),
-                'timeout': int(tv.get('timeout_seconds', 15))
-            }
-    except Exception as e:
-        print(f"[RemoteControl] Error reading config: {e}")
-        return {
-            'ip': '192.168.0.245',
-            'port': '5555',
-            'adb_bin': 'adb',
-            'timeout': 15
-        }
+    tv = load_config()['tv']
+    return {
+        'ip': tv['ip'],
+        'port': str(tv.get('adb_port', 5555)),
+        'adb_bin': tv.get('adb_executable', 'adb'),
+        'timeout': int(tv.get('timeout_seconds', 15))
+    }
 
 
 def run_adb(cmd_args, timeout=None):
@@ -92,8 +89,25 @@ def reconnect_tv():
 
 @remote_bp.route('/rc', methods=['GET'])
 def remote_page():
+    config = load_config()
+    return render_template('rc.html', tv_name=config['tv'].get('name', 'TV'),
+                           sonos_name=config['sonos'].get('name', 'Sonos'))
+
+
+@remote_bp.route('/rc/api/tv/status', methods=['GET'])
+def tv_status():
     cfg = load_tv_config()
-    return render_template('rc.html', tv_ip=cfg['ip'])
+    target = f"{cfg['ip']}:{cfg['port']}"
+    success, output = run_adb(['-s', target, 'shell', 'dumpsys', 'power'], timeout=5)
+    if not success:
+        connected, _ = reconnect_tv()
+        if connected:
+            success, output = run_adb(['-s', target, 'shell', 'dumpsys', 'power'], timeout=5)
+    if success:
+        match = re.search(r'\bmWakefulness=(Awake|Asleep|Dozing)\b', output, re.IGNORECASE)
+        if match:
+            return jsonify({'success': True, 'state': 'on' if match.group(1).lower() == 'awake' else 'off'})
+    return jsonify({'success': False, 'state': 'unavailable'}), 503
 
 
 @remote_bp.route('/rc/api/connect', methods=['POST'])
@@ -123,7 +137,7 @@ def send_command():
         if not connected:
             return jsonify({
                 'success': False,
-                'error': f"Could not connect to {target}: {connect_out}"
+                'error': 'TV unavailable'
             }), 500
         
         # Retry keyevent after fresh connection
@@ -131,4 +145,82 @@ def send_command():
 
     if success:
         return jsonify({'success': True, 'command': key, 'code': keycode})
-    return jsonify({'success': False, 'error': output}), 500
+    return jsonify({'success': False, 'error': 'TV command failed'}), 500
+
+
+@remote_bp.route('/rc/api/sonos', methods=['POST'])
+def sonos_command():
+    command = (request.get_json(silent=True) or {}).get('command')
+    if command not in ('vol_up', 'vol_down', 'mute'):
+        return jsonify({'success': False, 'error': 'Invalid Sonos command'}), 400
+
+    try:
+        import soco
+        from scripts.home_sonos import SonosController
+
+        controller = SonosController(load_config()['sonos']['ip'])
+        if command == 'vol_up':
+            volume = controller.volume_up()
+        elif command == 'vol_down':
+            volume = controller.volume_down()
+        else:
+            speaker = controller.coordinator
+            speaker.mute = not speaker.mute
+            return jsonify({'success': True, 'muted': speaker.mute})
+        return jsonify({'success': True, 'volume': volume})
+    except Exception:
+        current_app.logger.exception('Remote Sonos request failed')
+        return jsonify({'success': False, 'error': 'Sonos unavailable'}), 500
+
+
+def switch_devices():
+    return {(device['provider'], device['alias']): device
+            for device in load_config().get('switches', [])}
+
+
+def get_switch(provider, alias, config):
+    cache_key = (provider, alias, json.dumps(config, sort_keys=True))
+    with _switch_lock:
+        if cache_key not in _switch_cache:
+            if provider == 'kasa':
+                from scripts.home_kasa import KasaDevice
+
+                device = KasaDevice(alias, config['host'], config.get('child'))
+            elif provider == 'wemo':
+                from scripts.home_wemo_ecobee import WemoPlug
+
+                device = WemoPlug(alias, config['host'], config.get('device_name'), config.get('port'))
+            else:
+                raise ValueError('Unknown provider')
+            _switch_cache[cache_key] = device
+        return _switch_cache[cache_key]
+
+
+@remote_bp.route('/rc/api/switches', methods=['GET'])
+def list_switches():
+    devices = [
+        {'provider': provider, 'alias': alias, 'name': config.get('name', alias)}
+        for (provider, alias), config in switch_devices().items()
+    ]
+    return jsonify({'success': True, 'devices': devices})
+
+
+@remote_bp.route('/rc/api/switches/<provider>/<alias>', methods=['GET', 'POST'])
+def switch_control(provider, alias):
+    state = None
+    if request.method == 'POST':
+        state = (request.get_json(silent=True) or {}).get('state')
+        if state not in ('on', 'off'):
+            return jsonify({'success': False, 'error': 'Invalid switch state'}), 400
+
+    try:
+        config = switch_devices().get((provider, alias))
+        if config is None:
+            return jsonify({'success': False, 'error': 'Unknown switch'}), 404
+
+        device = get_switch(provider, alias, config)
+        result = device.set_power(state) if state else device.status()
+        return jsonify({'success': True, 'device': {'on': result['on']}})
+    except Exception:
+        current_app.logger.exception('Remote switch request failed: %s/%s', provider, alias)
+        return jsonify({'success': False, 'error': 'Device unavailable'}), 503

@@ -19,7 +19,7 @@ HARDCODED_36 = [
 ]
 
 UPPER_THRESHOLDS = {
-    7: 0.13,
+    7: 0.17,
     2: 0.035,
     12: 0.035,
     3: 0.065,
@@ -33,7 +33,7 @@ UPPER_THRESHOLDS = {
 }
 
 LOWER_THRESHOLDS = {
-    7: 0.10,   # cap is 12%, natural share is 16.67%
+    7: 0.12,   # cap is 12%, natural share is 16.67%
     6: 0.12,   # target ~14.7%
     8: 0.12,
     5: 0.09,   # target ~11.7%

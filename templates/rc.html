@@ -3,7 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>TV Remote</title>
+    <title>Universal Remote</title>
+    <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <style>
         :root {
             --bg-color: #121316;
@@ -30,6 +31,7 @@
         .remote-container {
             width: 100%;
             max-width: 360px;
+            min-height: 880px;
             background: var(--surface-color);
             border-radius: 28px;
             padding: 20px;
@@ -62,6 +64,9 @@
         }
         .btn:active { transform: scale(0.92); background: var(--btn-active); }
         .btn-power { background: rgba(239, 68, 68, 0.18); color: var(--danger-color); width: 44px; height: 44px; border-radius: 50%; font-size: 1.2rem; }
+        .btn-power[data-state="on"] { background: rgba(16, 185, 129, 0.2); color: #43e0a6; box-shadow: 0 0 14px rgba(16, 185, 129, 0.35); }
+        .btn-power[data-state="unavailable"] { background: var(--btn-color); color: var(--text-muted); }
+        .header-actions { display: flex; align-items: center; gap: 8px; }
         
         /* D-Pad Styles */
         .dpad {
@@ -125,15 +130,42 @@
             background: var(--accent-color);
             color: #000;
         }
+        [hidden] { display: none !important; }
+        .tabs { display: flex; gap: 6px; padding: 4px; overflow-x: auto; background: #16181b; border-radius: 8px; }
+        .tab { display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); font-size: 1.15rem; cursor: pointer; }
+        .tab svg { width: 20px; height: 20px; }
+        .tab[aria-selected="true"] { background: var(--btn-color); color: var(--text-color); }
+        .panel { display: flex; flex: 1; flex-direction: column; gap: 18px; }
+        .panel > * { flex-shrink: 0; }
+        .volume-label { color: var(--text-muted); font-size: 0.8rem; font-weight: 700; margin-bottom: -10px; }
+        .switch-heading { display: flex; justify-content: flex-end; align-items: center; }
+        .refresh-btn { width: 40px; height: 40px; font-size: 1.3rem; }
+        .switch-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+        .switch-button { min-width: 0; min-height: 88px; padding: 10px; border: 1px solid #505662; border-radius: 8px; background: #30343b; color: var(--text-color); cursor: pointer; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; }
+        .switch-button[data-state="on"] { border-color: #37cda1; background: #174b3e; box-shadow: 0 0 14px rgba(16, 185, 129, 0.25); }
+        .switch-button[data-state="unavailable"] { border-color: #604d4d; background: #30282b; color: #b7a5a8; }
+        .switch-button:disabled { cursor: default; }
+        .switch-name { font-size: 0.84rem; font-weight: 700; overflow-wrap: anywhere; }
+        .switch-status { font-size: 0.72rem; color: var(--text-muted); }
+        .switch-button[data-state="on"] .switch-status { color: #abf1d7; }
 
     </style>
 </head>
 <body>
 
 <div class="remote-container">
+    <div class="tabs" role="tablist" aria-label="Remote controls">
+        <button class="tab" id="tv-tab" role="tab" aria-selected="true" aria-controls="tv-panel" onclick="showTab('tv')" aria-label="TV and audio" title="TV and audio"><i data-lucide="tv" aria-hidden="true">&#x1F4FA;</i></button>
+        <button class="tab" id="home-tab" role="tab" aria-selected="false" aria-controls="home-panel" onclick="showTab('home')" aria-label="Lights and plugs" title="Lights and plugs"><i data-lucide="plug" aria-hidden="true">&#x1F50C;</i></button>
+    </div>
+
+    <section class="panel" id="tv-panel" role="tabpanel" aria-labelledby="tv-tab">
     <div class="remote-header">
-        <span class="remote-title">Android TV</span>
-        <button class="btn btn-power" onclick="sendCmd('power')" aria-label="Power">&#x23FB;</button>
+        <span class="remote-title">{{ tv_name }}</span>
+        <div class="header-actions">
+            <button class="btn refresh-btn" onclick="refreshTvStatus()" title="Refresh TV status" aria-label="Refresh TV status">&#x21BB;</button>
+            <button class="btn btn-power" id="tvPower" data-state="unavailable" onclick="sendCmd('power')" aria-label="TV power: unavailable" title="TV power: unavailable">&#x23FB;</button>
+        </div>
     </div>
 
     <!-- Navigation buttons -->
@@ -153,10 +185,18 @@
     </div>
 
     <!-- Volume & Media Controls -->
+    <div class="volume-label">{{ tv_name }} VOLUME</div>
     <div class="grid-3">
         <button class="btn row-btn" onclick="sendCmd('vol_down')">VOL -</button>
         <button class="btn row-btn" onclick="sendCmd('mute')">&#x1F507; Mute</button>
         <button class="btn row-btn" onclick="sendCmd('vol_up')">VOL +</button>
+    </div>
+
+    <div class="volume-label">{{ sonos_name }} VOLUME</div>
+    <div class="grid-3">
+        <button class="btn row-btn" onclick="sendSonos('vol_down')" aria-label="Sonos volume down" title="Sonos volume down">&minus;</button>
+        <button class="btn row-btn" onclick="sendSonos('mute')" aria-label="Toggle Sonos mute" title="Toggle Sonos mute">&#x1F507;</button>
+        <button class="btn row-btn" onclick="sendSonos('vol_up')" aria-label="Sonos volume up" title="Sonos volume up">+</button>
     </div>
 
     <div class="grid-3">
@@ -172,10 +212,129 @@
         <button class="btn btn-input" onclick="sendCmd('hdmi4')">HDMI 4</button>
     </div>
 
-    <div class="status-bar" id="remoteStatus">Ready</div>
+    <div class="status-bar" id="remoteStatus" role="status">Ready</div>
+    </section>
+
+    <section class="panel" id="home-panel" role="tabpanel" aria-labelledby="home-tab" hidden>
+        <div class="switch-heading">
+            <button class="btn refresh-btn" onclick="loadSwitches()" title="Refresh switches" aria-label="Refresh switches">&#x21BB;</button>
+        </div>
+        <div class="switch-list" id="switchList" aria-live="polite"></div>
+    </section>
 </div>
 
 <script>
+    let switchesLoaded = false;
+    let switchLoadVersion = 0;
+
+    window.addEventListener('DOMContentLoaded', () => {
+        if (window.lucide) lucide.createIcons();
+        refreshTvStatus();
+    });
+
+    async function refreshTvStatus() {
+        const button = document.getElementById('tvPower');
+        let state = 'unavailable';
+        try {
+            const response = await fetch('/rc/api/tv/status');
+            const data = await response.json();
+            if (data.success) state = data.state;
+        } catch (error) {}
+        button.dataset.state = state;
+        button.title = `TV power: ${state}`;
+        button.setAttribute('aria-label', button.title);
+    }
+
+    function showTab(tab) {
+        for (const name of ['tv', 'home']) {
+            document.getElementById(`${name}-tab`).setAttribute('aria-selected', String(name === tab));
+            document.getElementById(`${name}-panel`).hidden = name !== tab;
+        }
+        if (tab === 'home' && !switchesLoaded) loadSwitches();
+    }
+
+    async function sendSonos(command) {
+        if ('vibrate' in navigator) navigator.vibrate(25);
+        const statusEl = document.getElementById('remoteStatus');
+        statusEl.textContent = 'Sending to Sonos...';
+        try {
+            const response = await fetch('/rc/api/sonos', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ command })
+            });
+            const data = await response.json();
+            statusEl.textContent = data.success
+                ? (command === 'mute' ? `Sonos ${data.muted ? 'muted' : 'unmuted'}` : `Sonos volume: ${data.volume}`)
+                : 'Sonos unavailable';
+        } catch (error) {
+            statusEl.textContent = 'Sonos network error';
+        }
+    }
+
+    async function loadSwitches() {
+        const list = document.getElementById('switchList');
+        const version = ++switchLoadVersion;
+        list.textContent = 'Loading switches...';
+        try {
+            const response = await fetch('/rc/api/switches');
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.error || 'Could not load switches');
+            if (version !== switchLoadVersion) return;
+            switchesLoaded = true;
+            list.textContent = '';
+            if (!data.devices.length) {
+                list.textContent = 'No switches configured';
+                return;
+            }
+            for (const device of data.devices) {
+                const button = document.createElement('button');
+                button.className = 'switch-button';
+                button.type = 'button';
+                button.dataset.state = 'unavailable';
+                button.disabled = true;
+                const name = document.createElement('div');
+                name.className = 'switch-name';
+                name.textContent = device.name;
+                const status = document.createElement('div');
+                status.className = 'switch-status';
+                status.textContent = 'Loading...';
+                button.append(name, status);
+                list.append(button);
+                const url = `/rc/api/switches/${encodeURIComponent(device.provider)}/${encodeURIComponent(device.alias)}`;
+                button.addEventListener('click', () => updateSwitch(url, button, status, button.dataset.state === 'on' ? 'off' : 'on'));
+                updateSwitch(url, button, status);
+            }
+        } catch (error) {
+            if (version === switchLoadVersion) {
+                switchesLoaded = false;
+                list.textContent = 'Switches unavailable';
+            }
+        }
+    }
+
+    async function updateSwitch(url, button, status, state) {
+        button.disabled = true;
+        status.textContent = state ? 'Updating...' : 'Loading...';
+        try {
+            const options = state ? {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ state })
+            } : {};
+            const response = await fetch(url, options);
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.error || 'Device unavailable');
+            button.dataset.state = data.device.on ? 'on' : 'off';
+            button.disabled = false;
+            button.setAttribute('aria-pressed', String(data.device.on));
+            status.textContent = data.device.on ? 'On' : 'Off';
+        } catch (error) {
+            button.dataset.state = 'unavailable';
+            button.removeAttribute('aria-pressed');
+            status.textContent = 'Unavailable';
+        }
+    }
+
     async function sendCmd(command) {
         if ('vibrate' in navigator) navigator.vibrate(25);
         const statusEl = document.getElementById('remoteStatus');
@@ -191,10 +350,12 @@
             if (data.success) {
                 statusEl.textContent = `Sent: ${command}`;
             } else {
-                statusEl.textContent = data.error || 'Failed';
+                statusEl.textContent = 'TV unavailable';
             }
         } catch (err) {
             statusEl.textContent = 'Network Error';
+        } finally {
+            if (command === 'power') setTimeout(refreshTvStatus, 1500);
         }
     }
 </script>
