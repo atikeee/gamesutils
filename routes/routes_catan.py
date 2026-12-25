@@ -18,13 +18,13 @@ JSON_BOARD_STATE_FILE = os.path.join(CATAN_DATA_DIR, "catan_board_state.json")
 JSON_PLAY_STATE_FILE = os.path.join(CATAN_DATA_DIR, "catan_play_state.json")
 PLAYER_REGISTRY_FILE = os.path.join(CATAN_DATA_DIR, "catan_player_registry.json")
 PLAYER_COLOR_OPTIONS = [
-    {"name": "Red", "value": "#D64545"},
-    {"name": "Black", "value": "#000000"},
-    {"name": "White", "value": "#FFFFFF"},
-    {"name": "Green", "value": "#218C63"},
-    {"name": "Yellow", "value": "#F1C40F"},
-    {"name": "Purple", "value": "#8B5FBF"},
-    {"name": "Blue", "value": "#2563EB"},
+    {"name": "Red", "value": "#D64545", "bg": "#000000"},
+    {"name": "Black", "value": "#000000", "bg": "#FFFFFF"},
+    {"name": "White", "value": "#FFFFFF", "bg": "#000000"},
+    {"name": "Green", "value": "#218C63", "bg": "#000000"},
+    {"name": "Yellow", "value": "#F1C40F", "bg": "#000000"},
+    {"name": "Purple", "value": "#8B5FBF", "bg": "#FFFFFF"},
+    {"name": "Blue", "value": "#2563EB", "bg": "#FFFFFF"},
 ]
 
 BOARD_COLUMNS = {
@@ -327,7 +327,8 @@ def configure_routes_catan(app,socketio):
 
     @app.context_processor
     def catan_asset_context():
-        return {'catan_asset_url': catan_asset_url}
+        return {'catan_asset_url': catan_asset_url,
+            'catan_score_backgrounds': {option['value']: option['bg'] for option in PLAYER_COLOR_OPTIONS}}
 
     @app.after_request
     def catan_page_cache(response):
@@ -1068,7 +1069,7 @@ def configure_routes_catan(app,socketio):
             return
         state['_undoStack'] = []
         state['_rolled'] = True
-        dice = [3, 4] if DEBUG_FORCE_ROLL_SEVEN else roll_number_dice(state, alg= 4)
+        dice = [3, 4] if DEBUG_FORCE_ROLL_SEVEN else roll_number_dice(state, alg= 4 )
         state['_lastRoll'] = {'dice': dice, 'player': current_player_id}
         if sum(dice) == 7:
             state['_pendingDiscards'] = {player_id: len(state[player_id].get('hand', [])) // 2

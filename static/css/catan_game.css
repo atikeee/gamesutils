@@ -84,7 +84,6 @@ button, select { font-family: inherit; }
 .score-table th, .score-table td { height: 34px; padding: 0 5px; border: 1px solid #c9d7d3; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 1rem; }
 .score-table th { height: 30px; background: #eef2f1; color: #526660; font-size: 0.9rem; font-weight: 700; }
 .score-table th:first-child, .score-table td:first-child { text-align: left; font-weight: 600; }
-.score-table td:nth-child(5) { display: none; }                 /* raw Dev column is merged into Cards */
 .score-table th:nth-child(2) { background: #176b5b; color: #fff; }   /* Score = main column */
 .score-table td:nth-child(2) { background: #e4f0ec; color: #145347; font-size: 1.35rem; font-weight: 800; }
 .unregistered-player { display: none; }
@@ -189,7 +188,7 @@ body.catan-game-page { color: #e5eeeb; background: #111a19; }
 .game-activity-section { border-color: #354541; background: #1a2522; color: #e5eeeb; box-shadow: 0 2px 8px rgba(0,0,0,0.28); }
 .score-table { border-color: #455b55; }
 .score-table th,
-.score-table td { border-color: #354541; color: #dce8e3; }
+.score-table td { border-color: #8ca39a; color: #dce8e3; }
 .score-table th { background: #263632; color: #b7c8c1; }
 .score-table th:nth-child(2) { background: #246653; color: #fff; }
 .score-table td:nth-child(2) { background: #213e35; color: #bcebd7; }

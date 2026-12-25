@@ -2308,6 +2308,17 @@ body.catan-setup-page {
 .catan-player-page .player-decks-section .deck-display { border-radius: 6px; padding: 6px; }
 .catan-player-page .player-decks-section .card-list { min-height: 0; padding: 3px; }
 .catan-player-page .player-decks-section .card-list:empty { display: none; }
+.catan-player-page:not(.catan2-player-page) .player-score-section { width: 100%; max-width: 950px; margin: 8px auto 0; }
+.catan-player-page:not(.catan2-player-page) .score-table { width: 100%; table-layout: fixed; border-collapse: collapse; border: 1px solid #8ca39a; font-variant-numeric: tabular-nums; }
+.catan-player-page:not(.catan2-player-page) .score-table th,
+.catan-player-page:not(.catan2-player-page) .score-table td { height: 34px; padding: 0 5px; border: 1px solid #8ca39a; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.catan-player-page:not(.catan2-player-page) .score-table th { background: #263632; color: #b7c8c1; font-size: 0.9rem; }
+.catan-player-page:not(.catan2-player-page) .score-table th:first-child,
+.catan-player-page:not(.catan2-player-page) .score-table td:first-child { text-align: left; }
+.catan-player-page:not(.catan2-player-page) .score-table tbody td { font-weight: 700; }
+.catan-player-page:not(.catan2-player-page) .score-table th:nth-child(2) { background: #246653; color: #fff; }
+.catan-player-page:not(.catan2-player-page) .score-table td:nth-child(2) { background: #213e35; font-size: 1.25rem; }
+.catan-player-page:not(.catan2-player-page) .score-table .unregistered-player { display: none; }
 .catan-player-page .player-content-spacer { display: block; flex: none; width: 100%; height: 165px; min-height: 165px; }
 .catan-player-page #resourceSelectionSlot, .catan-player-page #handSelectionSlot { width: 100%; }
 .catan-player-page .resource-selection-actions { display: flex; gap: 6px; width: 100%; overflow-x: auto; }
@@ -2349,6 +2360,7 @@ body.catan-setup-page {
     .catan-player-page .player-controls { order: 3; }
     .catan-player-page .player-decks-section { order: 4; }
     .catan-player-page #handSelectionSlot { order: 5; }
+    .catan-player-page .player-score-section { order: 6; }
     .catan-player-page .player-content-spacer { order: 6; }
 }
 

@@ -2646,7 +2646,7 @@ async function playdevcard(currentPlayerId, item) {
         });
 }
 function renderGameScoreboard() {
-    if (!isGamePage) return;
+    if (!isGamePage && !isPlayerPage) return;
 
     const maxPlayers = allPlayersData.max_players || 4;
     const seatPlayerIds = Array.from({ length: maxPlayers }, (_, i) => `player${i + 1}`);
@@ -2664,14 +2664,11 @@ function renderGameScoreboard() {
         for (let i = existingRows.length + 1; i <= maxPlayers; i++) {
             const tr = document.createElement('tr');
             tr.dataset.playerId = `player${i}`;
-            tr.innerHTML = `<td>Player ${i}</td><td>0</td><td></td><td>0</td><td></td><td>0</td>`;
+            tr.innerHTML = `<td>Player ${i}</td><td>0</td><td>0 (0)</td><td>0</td><td>0</td>`;
             scoreboardBody.appendChild(tr);
         }
-    } else {
-        existingRows.forEach((row, idx) => {
-            row.style.display = idx < maxPlayers ? '' : 'none';
-        });
     }
+    scoreboardBody.querySelectorAll('tr').forEach(row => { row.style.display = 'none'; });
 
     const activeIds = [];
     playerIds.forEach(playerId => {
@@ -2685,22 +2682,21 @@ function renderGameScoreboard() {
         row.cells[0].textContent = capitalizedName;
 
         row.cells[1].textContent = player.score;
-        row.cells[2].textContent = player.hand.length;
+        row.cells[2].textContent = `${player.hand.length} (${player.devCards.length})`;
         row.cells[3].textContent = Number(player.knightplayed) || 0;
-        row.cells[4].textContent = player.devCards.length;
-        row.cells[5].textContent = Number(player.victory_point) || 0;
+        row.cells[4].textContent = Number(player.victory_point) || 0;
 
-        // 2. Color entire row with player color + contrasting outline
         const playerColor = window.CATAN_PLAYER_COLORS?.[playerId] || PLAYER_COLORS[playerId] || '';
-        if (playerColor) {
-            row.style.color = playerColor;
-            row.style.fontWeight = '700';
-            // Contrasting shadow/outline for high readability on any background
-            row.style.textShadow = '0 0 1px #fff, 0 1px 2px rgba(0, 0, 0, 0.45)';
-        }
+        const background = window.CATAN_SCORE_BACKGROUNDS?.[playerColor] || '#FFFFFF';
+        Array.from(row.cells).forEach(cell => {
+            cell.style.color = playerColor;
+            cell.style.backgroundColor = background;
+        });
+        row.cells[0].title = rawName;
 
-        const inactive = /^player/i.test(player.playerName.trim());
+        const inactive = /^player/i.test(rawName);
         row.classList.toggle('unregistered-player', inactive);
+        row.style.display = inactive ? 'none' : '';
         scoreboardBody.appendChild(row);
         if (!inactive) activeIds.push(playerId);
     });
